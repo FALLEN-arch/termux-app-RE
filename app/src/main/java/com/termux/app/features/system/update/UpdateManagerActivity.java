@@ -163,7 +163,9 @@ public class UpdateManagerActivity extends AppCompatActivity implements UpdateMa
         UpdateManager.State state = mManager.getState();
         if (state == UpdateManager.State.READY || state == UpdateManager.State.DOWNLOADED) {
             mDownloadWhenReady = false;
-            if (mManager.isUpdateAvailable()) onPrimaryClicked();
+            // An earlier download that was not verified is not installed without a tap on Install.
+            boolean unverified = state == UpdateManager.State.DOWNLOADED && !mManager.isChecksumVerified();
+            if (mManager.isUpdateAvailable() && !unverified) onPrimaryClicked();
         } else if (state == UpdateManager.State.CHECK_FAILED) {
             mDownloadWhenReady = false;
         }
@@ -221,7 +223,9 @@ public class UpdateManagerActivity extends AppCompatActivity implements UpdateMa
         if (state == UpdateManager.State.WAITING_FOR_USER) launchConfirmation();
         if (state == UpdateManager.State.DOWNLOADED && mInstallWhenDownloaded) {
             mInstallWhenDownloaded = false;
-            mManager.install();
+            // A download without a published checksum stops here, so the user reads that it was
+            // not verified and taps Install.
+            if (mManager.isChecksumVerified()) mManager.install();
         } else if (state != UpdateManager.State.DOWNLOADING && state != UpdateManager.State.DOWNLOADED) {
             mInstallWhenDownloaded = false;
         }

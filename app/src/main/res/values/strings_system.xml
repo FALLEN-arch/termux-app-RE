@@ -112,7 +112,7 @@
     <string name="feature_system_update_skipped">You skipped this version, so the automatic check does not mention it. You can still install it here.</string>
     <string name="feature_system_update_debug_note">This is a debug build, signed with a different key than the releases. Android refuses to install a release over it. To switch to a release, uninstall this build first, which deletes its data.</string>
     <string name="feature_system_update_verified">The download matches the SHA-256 checksum published on GitHub: %1$s</string>
-    <string name="feature_system_update_not_verified">GitHub does not publish a checksum for this file, so only its size could be checked. Android still checks the signature when installing.</string>
+    <string name="feature_system_update_not_verified">Not verified: GitHub does not publish a checksum for this file, so only its size could be checked. Android still checks that the update is signed like the installed app. Tap Install if you want to install it.</string>
     <string name="feature_system_update_permission_title">Allow installing updates</string>
     <string name="feature_system_update_permission_message">Android needs your permission for %1$s to install apps (\"Install unknown apps\"). It is only used to install the update you chose. Turn on \"Allow from this source\" on the next screen, then come back.</string>
     <string name="feature_system_update_permission_open">Open settings</string>

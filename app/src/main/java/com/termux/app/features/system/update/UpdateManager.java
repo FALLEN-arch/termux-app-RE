@@ -419,9 +419,11 @@ public final class UpdateManager {
      */
     @WorkerThread
     private boolean verify(@NonNull File file, @NonNull AppUpdateChecker.Release release) throws IOException {
-        if (release.apkSize > 0 && file.length() != release.apkSize) {
+        long size = file.length();
+        if (release.apkSize > 0 && size != release.apkSize) {
+            // The size is read before the file is deleted, which makes its length 0.
+            final String detail = size + " / " + release.apkSize;
             file.delete();
-            final String detail = file.length() + " / " + release.apkSize;
             mHandler.post(() -> setError(ErrorKind.SIZE_MISMATCH, detail, State.READY));
             return false;
         }
