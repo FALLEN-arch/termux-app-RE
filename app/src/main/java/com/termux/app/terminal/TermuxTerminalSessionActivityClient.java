@@ -149,6 +149,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onReloadActivityStyling() {
         // Set terminal fonts and colors
         checkForFontAndColors();
+
+        // The terminal font size may have changed, like in Theme Studio. Use it, unless the
+        // profile of the current session sets its own font size.
+        TerminalSession session = mActivity.getCurrentSession();
+        if (session != null) updateFontSizeForSession(session);
+        if (mProfileFontSize == 0)
+            mActivity.getTerminalView().setTextSize(mActivity.getPreferences().getFontSize());
     }
 
 
