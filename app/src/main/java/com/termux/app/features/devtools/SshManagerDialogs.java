@@ -224,8 +224,14 @@ public final class SshManagerDialogs {
                     Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
                     return;
                 }
+                List<SshConnection> connections = SshConnectionStore.load(activity);
+                if (!SshConnectionStore.put(connections, existing == null ? null : existing.label, connection)) {
+                    Toast.makeText(activity, activity.getString(R.string.feature_devtools_ssh_label_exists,
+                        connection.label), Toast.LENGTH_LONG).show();
+                    return;
+                }
                 dialog.dismiss();
-                String saveError = SshConnectionStore.upsert(activity, connection);
+                String saveError = SshConnectionStore.save(activity, connections);
                 showConnectionList(activity);
                 showConfigError(activity, saveError);
             }));

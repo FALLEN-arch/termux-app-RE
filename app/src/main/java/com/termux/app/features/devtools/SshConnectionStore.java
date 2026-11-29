@@ -72,20 +72,33 @@ public final class SshConnectionStore {
         }
     }
 
-    /** Add or replace by label (case-insensitive), then save. Returns like {@link #save}. */
-    @Nullable
-    public static String upsert(@NonNull Context context, @NonNull SshConnection connection) {
-        List<SshConnection> connections = load(context);
-        boolean replaced = false;
+    /**
+     * Put {@code connection} into {@code connections}. When an existing connection is edited, it
+     * takes the place of the one labelled {@code previousLabel}, so a renamed connection is not
+     * kept twice under its old and its new label. A new connection is added at the end. Labels
+     * are compared ignoring case, like ssh compares Host patterns.
+     *
+     * @param previousLabel The label of the edited connection, or {@code null} for a new one.
+     * @return {@code false}, without changing the list, if another connection already has the
+     *     label of {@code connection}.
+     */
+    static boolean put(@NonNull List<SshConnection> connections, @Nullable String previousLabel,
+                       @NonNull SshConnection connection) {
+        int previous = -1;
         for (int i = 0; i < connections.size(); i++) {
-            if (connections.get(i).label.equalsIgnoreCase(connection.label)) {
-                connections.set(i, connection);
-                replaced = true;
-                break;
+            String label = connections.get(i).label;
+            if (previousLabel != null && previous == -1 && label.equalsIgnoreCase(previousLabel)) {
+                previous = i;
+            } else if (label.equalsIgnoreCase(connection.label)) {
+                return false;
             }
         }
-        if (!replaced) connections.add(connection);
-        return save(context, connections);
+        if (previous == -1) {
+            connections.add(connection);
+        } else {
+            connections.set(previous, connection);
+        }
+        return true;
     }
 
     /** Delete the connection with this label, then save. Returns like {@link #save}. */

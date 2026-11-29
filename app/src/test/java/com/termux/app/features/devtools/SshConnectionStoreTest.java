@@ -105,6 +105,43 @@ public class SshConnectionStoreTest {
         Assert.assertEquals(text, read(config));
     }
 
+    @Test
+    public void testRenameReplacesTheOldConnection() {
+        List<SshConnection> list = new java.util.ArrayList<>(java.util.Arrays.asList(
+            connection("a"), connection("old"), connection("c")));
+        Assert.assertTrue(SshConnectionStore.put(list, "old", connection("new")));
+        Assert.assertEquals(3, list.size());
+        // In the place of the old one, which is gone.
+        Assert.assertEquals("new", list.get(1).label);
+        for (SshConnection c : list) Assert.assertNotEquals("old", c.label);
+    }
+
+    @Test
+    public void testEditKeepingTheLabel() {
+        List<SshConnection> list = new java.util.ArrayList<>(java.util.Arrays.asList(connection("a"), connection("Work")));
+        SshConnection edited = connection("work");
+        edited.port = 2222;
+        Assert.assertTrue(SshConnectionStore.put(list, "Work", edited));
+        Assert.assertEquals(2, list.size());
+        Assert.assertEquals(2222, list.get(1).port);
+    }
+
+    @Test
+    public void testLabelOfAnotherConnectionIsRefused() {
+        List<SshConnection> list = new java.util.ArrayList<>(java.util.Arrays.asList(connection("a"), connection("b")));
+        // Renaming b to a, or adding another A, would silently replace a.
+        Assert.assertFalse(SshConnectionStore.put(list, "b", connection("a")));
+        Assert.assertFalse(SshConnectionStore.put(list, null, connection("A")));
+        Assert.assertEquals(2, list.size());
+        Assert.assertEquals("b", list.get(1).label);
+        Assert.assertTrue(SshConnectionStore.put(list, null, connection("c")));
+        Assert.assertEquals("c", list.get(2).label);
+    }
+
+    private static SshConnection connection(String label) {
+        return new SshConnection(label, "", label + ".example.com", 0, "", "", "", true);
+    }
+
     private static void write(File file, String text) throws IOException {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
