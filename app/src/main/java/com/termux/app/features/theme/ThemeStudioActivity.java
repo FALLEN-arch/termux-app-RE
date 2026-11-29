@@ -72,6 +72,16 @@ public class ThemeStudioActivity extends AppCompatActivity {
     /** Set while views are updated from {@link #mEditing}, so their listeners don't change it. */
     private boolean mBinding;
 
+    /** Fonts are a few hundred KiB, larger files are refused instead of copied. */
+    private static final long MAX_FONT_BYTES = 20L * 1024 * 1024;
+    private static final String STATE_THEME = "theme";
+    private static final String STATE_FONT_SIZE = "font_size";
+    private static final String STATE_FONT_PATH = "font_path";
+    private static final String STATE_FONT_NAME = "font_name";
+
+    /** Copies picked fonts and images off the main thread, which can be slow for cloud documents. */
+    private final java.util.concurrent.ExecutorService mExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private ThemePreviewView mPreview;
     private ChipGroup mGallery;
     private TextInputEditText mNameField;
@@ -114,12 +124,22 @@ public class ThemeStudioActivity extends AppCompatActivity {
     private final ActivityResultLauncher<String[]> mFontLauncher = registerForActivityResult(
         new ActivityResultContracts.OpenDocument(), uri -> {
             if (uri == null) return;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new IOException("Cannot open " + uri);
-                setPendingFont(in, "import-font.ttf", getString(R.string.feature_theme_font_imported_name));
-            } catch (Exception e) {
-                toast(getString(R.string.feature_theme_font_invalid));
-            }
+            String name = getString(R.string.feature_theme_font_imported_name);
+            mExecutor.execute(() -> {
+                File file = null;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IOException("Cannot open " + uri);
+                    file = copyFont(in, "import-font.ttf");
+                } catch (Exception e) {
+                    // Reported below.
+                }
+                final File font = file;
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (font != null) setPendingFont(font, name);
+                    else toast(getString(R.string.feature_theme_font_invalid));
+                });
+            });
         });
 
     private final ActivityResultLauncher<String[]> mBackgroundLauncher = registerForActivityResult(
@@ -156,6 +176,7 @@ public class ThemeStudioActivity extends AppCompatActivity {
         mEditing = TermuxThemeManager.getCurrentTheme(this);
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this, false);
         mFontSizePx = preferences != null ? preferences.getFontSize() : TermuxAppSharedPreferences.getDefaultFontSizes(this)[0];
+        if (savedInstanceState != null) restoreState(savedInstanceState);
 
         setupName();
         setupFont();
@@ -177,6 +198,39 @@ public class ThemeStudioActivity extends AppCompatActivity {
     public boolean onSupportNavigateUp() {
         getOnBackPressedDispatcher().onBackPressed();
         return true;
+    }
+
+    /** Keep unsaved edits when the activity is recreated, like after a rotation. */
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_THEME, mEditing.toJson());
+        outState.putInt(STATE_FONT_SIZE, mFontSizePx);
+        if (mPendingFont != null) {
+            outState.putString(STATE_FONT_PATH, mPendingFont.getAbsolutePath());
+            outState.putString(STATE_FONT_NAME, mPendingFontName);
+        }
+    }
+
+    private void restoreState(@NonNull Bundle state) {
+        try {
+            String json = state.getString(STATE_THEME);
+            if (json != null) mEditing = TermuxTheme.fromJson(json);
+        } catch (IllegalArgumentException e) {
+            // Keep the current theme.
+        }
+        mFontSizePx = state.getInt(STATE_FONT_SIZE, mFontSizePx);
+        String fontPath = state.getString(STATE_FONT_PATH);
+        if (fontPath != null && new File(fontPath).isFile()) {
+            mPendingFont = new File(fontPath);
+            mPendingFontName = state.getString(STATE_FONT_NAME);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        mExecutor.shutdown();
     }
 
 
@@ -204,7 +258,7 @@ public class ThemeStudioActivity extends AppCompatActivity {
         });
         findViewById(R.id.feature_theme_bundled_font).setOnClickListener(v -> {
             try (InputStream in = getAssets().open("theme/fonts/JetBrainsMono-Regular.ttf")) {
-                setPendingFont(in, "bundled-font.ttf", "JetBrains Mono");
+                setPendingFont(copyFont(in, "bundled-font.ttf"), "JetBrains Mono");
             } catch (Exception e) {
                 toast(getString(R.string.feature_theme_font_invalid));
             }
@@ -399,15 +453,37 @@ public class ThemeStudioActivity extends AppCompatActivity {
     }
 
 
-    private void setPendingFont(@NonNull InputStream in, @NonNull String cacheName, @NonNull String displayName) throws IOException {
+    /**
+     * Copy a font to the cache and check that it is a font file. Typeface.createFromFile() can't be
+     * used for the check: on current Android versions it returns the default font for other files.
+     */
+    @NonNull
+    private File copyFont(@NonNull InputStream in, @NonNull String cacheName) throws IOException {
         File file = new File(getCacheDir(), cacheName);
-        try (OutputStream out = new FileOutputStream(file)) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+        File temp = new File(getCacheDir(), cacheName + ".tmp");
+        try {
+            byte[] header = new byte[4];
+            int headerLength = 0;
+            try (OutputStream out = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                long total = 0;
+                while ((read = in.read(buffer)) > 0) {
+                    for (int i = 0; i < read && headerLength < 4; i++) header[headerLength++] = buffer[i];
+                    total += read;
+                    if (total > MAX_FONT_BYTES) throw new IOException("Font file is too large");
+                    out.write(buffer, 0, read);
+                }
+            }
+            if (headerLength < 4 || !TermuxTheme.isFontHeader(header)) throw new IOException("Not a font file");
+            if (!temp.renameTo(file)) throw new IOException("Cannot save font");
+            return file;
+        } finally {
+            temp.delete();
         }
-        // Throws if the file is not a font.
-        Typeface.createFromFile(file);
+    }
+
+    private void setPendingFont(@NonNull File file, @NonNull String displayName) {
         mPendingFont = file;
         mPendingFontName = displayName;
         refreshPreview();
@@ -416,9 +492,11 @@ public class ThemeStudioActivity extends AppCompatActivity {
 
     private void refreshPreview() {
         Typeface typeface = Typeface.MONOSPACE;
-        if (mPendingFont != null) {
+        // The picked font, or else the font the terminal uses now.
+        File font = mPendingFont != null ? mPendingFont : com.termux.shared.termux.TermuxConstants.TERMUX_FONT_FILE;
+        if (font.isFile() && font.length() > 0) {
             try {
-                typeface = Typeface.createFromFile(mPendingFont);
+                typeface = Typeface.createFromFile(font);
             } catch (Exception ignored) {
                 // Keep the default font in the preview.
             }
@@ -449,13 +527,24 @@ public class ThemeStudioActivity extends AppCompatActivity {
             .setMessage(R.string.feature_theme_background_dim_hint)
             .setView(container)
             .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                try {
-                    TermuxThemeManager.setBackground(this, uri, 100 - Math.round(dim.getValue()), 0);
-                    toast(getString(R.string.feature_theme_background_set));
-                } catch (Exception e) {
-                    toast(String.valueOf(e.getMessage()));
-                }
-                bindBackgroundStatus();
+                int alpha = 100 - Math.round(dim.getValue());
+                android.content.Context context = getApplicationContext();
+                // Reading and scaling the image can take a while.
+                mExecutor.execute(() -> {
+                    boolean set;
+                    try {
+                        TermuxThemeManager.setBackground(context, uri, alpha, 0);
+                        set = true;
+                    } catch (Exception e) {
+                        set = false;
+                    }
+                    final boolean result = set;
+                    runOnUiThread(() -> {
+                        if (isDestroyed()) return;
+                        toast(getString(result ? R.string.feature_theme_background_set : R.string.feature_theme_background_failed));
+                        bindBackgroundStatus();
+                    });
+                });
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
@@ -466,7 +555,7 @@ public class ThemeStudioActivity extends AppCompatActivity {
             TermuxThemeManager.setBackground(this, null, 100, 0);
             toast(getString(R.string.feature_theme_background_cleared));
         } catch (Exception e) {
-            toast(String.valueOf(e.getMessage()));
+            toast(getString(R.string.feature_theme_background_failed));
         }
         bindBackgroundStatus();
     }
@@ -496,7 +585,7 @@ public class ThemeStudioActivity extends AppCompatActivity {
             bindTheme();
             toast(getString(R.string.feature_theme_saved));
         } catch (Exception e) {
-            toast(String.valueOf(e.getMessage()));
+            toast(getString(R.string.feature_theme_save_failed));
         }
     }
 
@@ -526,9 +615,14 @@ public class ThemeStudioActivity extends AppCompatActivity {
     private void applyTheme() {
         try {
             TermuxThemeManager.applyTheme(this, mEditing, mPendingFont, mFontSizePx, getCursorStyleValue(), mCursorBlink.isChecked());
+            // The font is the terminal font now.
+            mPendingFont = null;
+            mPendingFontName = null;
+            refreshPreview();
             toast(getString(R.string.feature_theme_applied));
         } catch (Exception e) {
-            toast(getString(R.string.feature_theme_apply_failed) + ": " + e.getMessage());
+            com.termux.shared.logger.Logger.logStackTraceWithMessage("ThemeStudio", "Cannot apply theme", e);
+            toast(getString(R.string.feature_theme_apply_failed));
         }
     }
 

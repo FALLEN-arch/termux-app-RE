@@ -85,4 +85,6 @@
     <string name="settings_all_tools_summary">Search, split screen, keyboard and toolbar editors, file manager, SSH, Git, system monitor and more</string>
     <string name="settings_general_title">General</string>
     <string name="settings_general_summary">App behavior, update checks and other general settings</string>
+    <string name="feature_theme_background_failed">Could not use that image</string>
+    <string name="feature_theme_save_failed">Could not save the theme</string>
 </resources>

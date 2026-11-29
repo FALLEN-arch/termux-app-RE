@@ -108,6 +108,16 @@ public final class TermuxTheme {
     }
     @NonNull private static String escape(@NonNull String s) { return s.replace("\\", "\\\\").replace("\"", "\\\""); }
 
+    /**
+     * Whether a file starting with these 4 bytes is a font: TrueType (00 01 00 00 or "true"),
+     * OpenType ("OTTO") or a font collection ("ttcf").
+     */
+    public static boolean isFontHeader(@NonNull byte[] header) {
+        if (header.length < 4) return false;
+        int magic = ((header[0] & 0xFF) << 24) | ((header[1] & 0xFF) << 16) | ((header[2] & 0xFF) << 8) | (header[3] & 0xFF);
+        return magic == 0x00010000 || magic == 0x4F54544F || magic == 0x74727565 || magic == 0x74746366;
+    }
+
     /** Slugify a display name into a stable theme id fragment. */
     @NonNull public static String slugify(@NonNull String name) {
         String s = name.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
