@@ -11,6 +11,7 @@ import androidx.annotation.Nullable;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.DynamicColorsOptions;
 import com.termux.BuildConfig;
+import com.termux.app.features.packages.OfficialPackages;
 import com.termux.app.update.AppUpdateChecker;
 import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
@@ -95,6 +96,8 @@ public class TermuxApplication extends Application {
 
         if (isTermuxFilesDirectoryAccessible) {
             TermuxShellEnvironment.writeEnvironmentToFile(this);
+            // Bring the official packages layer staged by an older version of the app up to date.
+            OfficialPackages.refreshInBackground(this);
         }
     }
 

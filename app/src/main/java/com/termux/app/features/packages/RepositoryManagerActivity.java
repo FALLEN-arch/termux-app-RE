@@ -88,11 +88,7 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
             officialSwitch.setEnabled(false);
             executor.execute(() -> {
                 try {
-                    OfficialPackages.stage(this);
-                    TermuxCommandRunner.Result result = TermuxCommandRunner.runBlocking(this,
-                        new String[]{"bash", TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/termux-re-official",
-                            checked ? "on" : "off"}, null, null, 30000);
-                    if (!result.isSuccessful()) throw new java.io.IOException(result.stderr + " " + result.error);
+                    OfficialPackages.setEnabled(this, checked);
                     handler.post(() -> {
                         if (isDestroyed()) return;
                         reload();

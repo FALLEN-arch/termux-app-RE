@@ -28,7 +28,11 @@ https://packages.termux.dev/apt/termux-main/pool/main/t/termux-keyring/termux-ke
 
 SHA-256: `ff25fc1fa648552ec1349b30f825b983aa65555c1f3bbec87a955dbf189983bb`.
 The hash was checked against the official Packages index. Key rotations require
-an app asset update. Repository signatures were successfully verified on device.
+an app asset update. The staged copies record a digest of the assets they came
+from (`libexec/termux-re-compat/assets-version`). When the app starts with
+different assets, as after an update, it stages them again and, if the layer is
+on, runs `termux-re-official on` again in the background. A layer that was never
+staged is left alone. Repository signatures were successfully verified on device.
 
 Apt verifies downloads normally, then invokes
 `$PREFIX/libexec/termux-re-compat/dpkg` using `Dir::Bin::dpkg`. The wrapper only
