@@ -239,7 +239,7 @@ final class FileActions {
         Descriptor(File file, int flags, int mode) throws ErrnoException { fd = Os.open(file.getPath(), flags, mode); }
 
         @Override public void close() throws IOException {
-            try { Os.close(fd); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+            try { Os.close(fd); } catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
         }
     }
 

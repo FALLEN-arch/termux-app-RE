@@ -44,23 +44,23 @@ final class BackupArchive {
                 stat = Os.lstat(path);
             } catch (ErrnoException e) {
                 if (e.errno == OsConstants.ENOENT) return null;
-                throw e.rethrowAsIOException();
+                throw new IOException(e.getMessage(), e);
             }
             int type = OsConstants.S_ISLNK(stat.st_mode) ? FileRules.LINK : OsConstants.S_ISDIR(stat.st_mode) ? FileRules.DIRECTORY :
                 OsConstants.S_ISREG(stat.st_mode) ? FileRules.FILE : FileRules.OTHER;
             return new Node(type, stat.st_mode & 07777, stat.st_uid, stat.st_size, stat.st_mtime);
         }
         @Override public String readlink(String path) throws IOException {
-            try { return Os.readlink(path); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+            try { return Os.readlink(path); } catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
         }
         @Override public void symlink(String target, String path) throws IOException {
-            try { Os.symlink(target, path); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+            try { Os.symlink(target, path); } catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
         }
         @Override public void chmod(String path, int mode) throws IOException {
-            try { Os.chmod(path, mode); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+            try { Os.chmod(path, mode); } catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
         }
         @Override public void rename(String from, String to) throws IOException {
-            try { Os.rename(from, to); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+            try { Os.rename(from, to); } catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
         }
         @Override public int uid() { return Os.getuid(); }
     };
