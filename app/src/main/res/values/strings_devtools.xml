@@ -59,6 +59,8 @@
     <string name="feature_devtools_git_fetch">Fetch</string>
     <string name="feature_devtools_git_refresh">Refresh</string>
     <string name="feature_devtools_git_stage">Stage</string>
+    <string name="feature_devtools_git_conflict_row">[conflict] %1$s</string>
+    <string name="feature_devtools_git_mark_resolved">Mark as resolved (stage)</string>
     <string name="feature_devtools_git_unstage">Unstage</string>
     <string name="feature_devtools_git_diff">Diff</string>
     <string name="feature_devtools_git_diff_staged">Staged diff</string>

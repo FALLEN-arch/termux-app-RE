@@ -22,8 +22,13 @@ public final class GitCommands {
 
     private GitCommands() {}
 
+    /**
+     * Status for {@link GitStatusParser}. {@code -z} ends records with NUL and leaves paths
+     * unquoted, so names with non-ASCII characters can be staged and diffed as they are.
+     */
     public static List<String> status(String repo) {
-        return Arrays.asList("git", "-C", repo, "status", "--porcelain=v2", "-b");
+        return Arrays.asList("git", "-C", repo, "-c", "core.quotePath=false",
+            "status", "--porcelain=v2", "-b", "-z");
     }
 
     public static List<String> log(String repo, int limit) {

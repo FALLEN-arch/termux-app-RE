@@ -11,7 +11,8 @@ public class GitCommandsTest {
     @Test
     public void testStatusArgv() {
         Assert.assertEquals(
-            Arrays.asList("git", "-C", "/home/repo", "status", "--porcelain=v2", "-b"),
+            Arrays.asList("git", "-C", "/home/repo", "-c", "core.quotePath=false",
+                "status", "--porcelain=v2", "-b", "-z"),
             GitCommands.status("/home/repo"));
     }
 

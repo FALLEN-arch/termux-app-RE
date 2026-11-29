@@ -176,6 +176,7 @@ public final class GitDialogs {
     private static void showStatus(@NonNull TermuxActivity activity, @NonNull String repo) {
         runGit(activity, GitCommands.status(repo), result -> {
             GitStatusParser.Status status = GitStatusParser.parse(result.stdout);
+            List<GitStatusParser.Entry> conflicted = status.conflicted();
             List<GitStatusParser.Entry> staged = status.staged();
             List<GitStatusParser.Entry> unstaged = status.unstaged();
             List<GitStatusParser.Entry> untracked = status.untracked();
@@ -183,6 +184,12 @@ public final class GitDialogs {
             List<String> labels = new ArrayList<>();
             List<GitStatusParser.Entry> entries = new ArrayList<>();
             List<Boolean> isStagedRow = new ArrayList<>();
+            // Conflicts first: they block the merge or rebase until they are resolved and staged.
+            for (GitStatusParser.Entry e : conflicted) {
+                labels.add(activity.getString(R.string.feature_devtools_git_conflict_row, e.path));
+                entries.add(e);
+                isStagedRow.add(false);
+            }
             for (GitStatusParser.Entry e : staged) {
                 labels.add("[staged] " + e.path);
                 entries.add(e);
@@ -219,7 +226,13 @@ public final class GitDialogs {
                                          @NonNull GitStatusParser.Entry entry, boolean stagedRow) {
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        if (entry.isUntracked() || !stagedRow) {
+        if (entry.conflict) {
+            // Staging a conflicted file is how git marks it as resolved.
+            items.add(activity.getString(R.string.feature_devtools_git_mark_resolved));
+            actions.add(() -> runGit(activity,
+                GitCommands.stage(repo, Collections.singletonList(entry.path)),
+                result -> toastResult(activity, result, () -> showStatus(activity, repo))));
+        } else if (entry.isUntracked() || !stagedRow) {
             items.add(activity.getString(R.string.feature_devtools_git_stage));
             actions.add(() -> runGit(activity,
                 GitCommands.stage(repo, Collections.singletonList(entry.path)),
