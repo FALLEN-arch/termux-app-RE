@@ -213,8 +213,14 @@ final class FileActions {
             try { work.run(cancel); } catch (Exception e) { error = e.getMessage() != null ? e.getMessage() : e.toString(); }
             String result = error;
             activity.runOnUiThread(() -> {
-                if (progress.isShowing()) progress.dismiss();
-                if (activity.isFinishing() || activity.isDestroyed()) return;
+                // The window of a destroyed activity is gone, and dismissing its dialog would throw.
+                if (activity.isDestroyed()) return;
+                try {
+                    if (progress.isShowing()) progress.dismiss();
+                } catch (IllegalArgumentException e) {
+                    // Not attached to the window manager any more.
+                }
+                if (activity.isFinishing()) return;
                 if (refresh) changed.run();
                 if (result != null) message(result);
             });
