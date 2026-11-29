@@ -160,8 +160,6 @@
     <string name="title_activity_termux_settings">&TERMUX_APP_NAME; Settings</string>
 
     <!-- Termux App Preferences -->
-    <string name="termux_preferences_title">&TERMUX_APP_NAME;</string>
-    <string name="termux_preferences_summary">Preferences for &TERMUX_APP_NAME; app</string>
 
         <!-- Debugging Preferences -->
         <string name="termux_debugging_preferences_title">Debugging</string>
@@ -191,8 +189,6 @@
 
 
         <!-- Terminal IO Preferences -->
-        <string name="termux_terminal_io_preferences_title">Terminal I/O</string>
-        <string name="termux_terminal_io_preferences_summary">Preferences for terminal I/O</string>
 
             <!-- Keyboard Category -->
             <string name="termux_keyboard_header">Keyboard</string>
@@ -303,7 +299,6 @@
     <!-- Update Check -->
     <string name="title_update_available">Update available</string>
     <string name="msg_update_available">%1$s %2$s is available, you have %3$s.</string>
-    <string name="action_update_download">Download</string>
     <string name="action_update_later">Later</string>
     <string name="action_update_skip">Skip this version</string>
     <string name="action_update_now">Update now</string>
@@ -319,5 +314,4 @@
 
     <!-- Tools -->
     <string name="title_tools">Tools</string>
-    <string name="msg_no_tools">No tools are available.</string>
 </resources>
