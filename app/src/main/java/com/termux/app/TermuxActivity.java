@@ -44,6 +44,7 @@ import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.features.FeaturesDialog;
 import com.termux.app.features.sessions.NewSessionDialog;
+import com.termux.app.features.sessions.ProfilesActivity;
 import com.termux.app.features.terminal.TerminalFeaturesController;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -451,7 +452,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         if (intent != null && intent.getExtras() != null) {
                             launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                         }
-                        mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                        // Start the session the user asked for in the profiles manager instead, if any.
+                        if (launchFailsafe || !ProfilesActivity.startPendingSession(TermuxActivity.this))
+                            mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
                     } catch (WindowManager.BadTokenException e) {
                         // Activity finished - ignore.
                     }
@@ -478,6 +481,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
             }
+
+            // The activity may have been recreated while the profiles manager was shown, and its
+            // onStart() could not start the session the user asked for there before the service connected.
+            if (mIsVisible) ProfilesActivity.startPendingSession(this);
         }
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.

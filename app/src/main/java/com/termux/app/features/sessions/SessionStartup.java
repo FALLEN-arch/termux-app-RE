@@ -123,7 +123,11 @@ public final class SessionStartup {
 
         SessionLaunchPlan plan = SessionLaunchPlan.create(PATHS, shell, useLogin, startupFiles, notifyAfter,
             profile == null ? null : profile.name);
-        if (!plan.environment.isEmpty() || plan.executable != null) writeShellFiles(context);
+        if ((!plan.environment.isEmpty() || plan.executable != null) && !writeShellFiles(context)) {
+            // Without its current init script, bash would stay in POSIX mode without startup files.
+            Logger.logError(LOG_TAG, "Failed to write the shell init scripts, starting the session without startup automation");
+            return null;
+        }
         return plan;
     }
 
@@ -210,23 +214,31 @@ public final class SessionStartup {
         return writeFileIfChanged(path, String.format(STARTUP_FILE_HEADER, source) + commands.replace("\r\n", "\n") + "\n");
     }
 
-    /** Write the shell init scripts used by {@link SessionLaunchPlan}. */
-    private static void writeShellFiles(@NonNull Context context) {
-        writeShellFile(context, R.raw.feature_sessions_init_bash, PATHS.bashInit());
-        writeShellFile(context, R.raw.feature_sessions_init_zsh, PATHS.zshInit());
-        writeShellFile(context, R.raw.feature_sessions_zshenv, PATHS.zshDotDir() + "/.zshenv");
-        writeShellFile(context, R.raw.feature_sessions_init_fish, PATHS.fishInit());
-        writeShellFile(context, R.raw.feature_sessions_init_sh, PATHS.shInit());
-        writeShellFile(context, R.raw.feature_sessions_login_shell, PATHS.loginShellScript());
+    /**
+     * Write the shell init scripts used by {@link SessionLaunchPlan}.
+     *
+     * @return If all of them were written.
+     */
+    private static boolean writeShellFiles(@NonNull Context context) {
+        boolean written = writeShellFile(context, R.raw.feature_sessions_init_bash, PATHS.bashInit());
+        written &= writeShellFile(context, R.raw.feature_sessions_init_zsh, PATHS.zshInit());
+        written &= writeShellFile(context, R.raw.feature_sessions_zshenv, PATHS.zshDotDir() + "/.zshenv");
+        written &= writeShellFile(context, R.raw.feature_sessions_init_fish, PATHS.fishInit());
+        written &= writeShellFile(context, R.raw.feature_sessions_init_sh, PATHS.shInit());
+        written &= writeShellFile(context, R.raw.feature_sessions_login_shell, PATHS.loginShellScript());
+        return written;
     }
 
-    private static void writeShellFile(@NonNull Context context, @RawRes int resource, @NonNull String path) {
+    private static boolean writeShellFile(@NonNull Context context, @RawRes int resource, @NonNull String path) {
         String text = readRawResource(context, resource);
-        if (text == null) return;
-        text = text.replace("@BASH_PROMPT_COMMAND@", PATHS.bashPromptCommand())
-            .replace("@SHELL_DIR@", SHELL_DIR_PATH)
-            .replace("@TERMUX_PREFIX@", TermuxConstants.TERMUX_PREFIX_DIR_PATH);
-        writeFileIfChanged(path, text);
+        if (text == null) return false;
+        return writeFileIfChanged(path, expandShellFile(text, SHELL_DIR_PATH, TermuxConstants.TERMUX_PREFIX_DIR_PATH));
+    }
+
+    /** Replace the placeholders in the shell init script {@code text}. */
+    @NonNull
+    static String expandShellFile(@NonNull String text, @NonNull String shellDir, @NonNull String prefix) {
+        return text.replace("@SHELL_DIR@", shellDir).replace("@TERMUX_PREFIX@", prefix);
     }
 
     @Nullable

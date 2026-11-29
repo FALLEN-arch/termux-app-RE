@@ -98,7 +98,7 @@ public class SessionSettingsActivity extends AppCompatActivity {
             Preference clearSavedHistory = findPreference(SessionsPreferences.KEY_CLEAR_SAVED_SESSIONS);
             if (clearSavedHistory != null) {
                 clearSavedHistory.setOnPreferenceClickListener(preference -> {
-                    SessionPersistence.deleteSavedTranscripts(context, null);
+                    SessionPersistence.deleteSavedTranscripts(context);
                     Toast.makeText(context, R.string.feature_sessions_msg_saved_history_cleared, Toast.LENGTH_SHORT).show();
                     return true;
                 });

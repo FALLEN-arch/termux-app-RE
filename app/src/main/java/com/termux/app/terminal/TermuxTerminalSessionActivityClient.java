@@ -104,8 +104,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             termuxSessionListNotifyUpdated();
 
             // The user asked to start a session from the profiles manager.
-            TerminalProfile pendingProfile = ProfileStore.getProfile(mActivity, ProfilesActivity.takePendingSessionProfileId());
-            if (pendingProfile != null) addNewSession(false, null, pendingProfile);
+            ProfilesActivity.startPendingSession(mActivity);
         }
 
         // The current terminal session may have changed while being away, force

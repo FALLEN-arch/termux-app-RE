@@ -29,23 +29,30 @@ import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Saves the terminal sessions, so they can be restored when the app is started again after its
  * process ended, like after it was killed by Android, the Exit notification action or a reboot.
  *
  * Processes can't be restored, so the sessions are recreated with the same names, workspaces,
- * pinning, profiles and working directories, and start new shells. If enabled, the transcript of
- * each session is saved too, capped to a number of lines, and shown as read-only history above
- * the first prompt of the restored session and in a viewer from the session menu.
+ * pinning, profiles and working directories, and start new shells. Failsafe sessions are restored
+ * as failsafe sessions, so they don't run the startup commands they may have been opened to fix.
+ * If enabled, the transcript of each session is saved too, capped to a number of lines, and shown
+ * as read-only history above the first prompt of the restored session and in a viewer from the
+ * session menu.
  *
  * The data is stored in the app's private no_backup directory, not in $HOME, readable only by the
  * app user.
@@ -61,8 +68,17 @@ public final class SessionPersistence {
 
     private static final String SNAPSHOT_FILE_NAME = "sessions.json";
     private static final long SAVE_DELAY_MILLIS = 1000;
+    /**
+     * How long a synchronous save waits for its write, like on Exit. It runs on the main thread, so
+     * it must stay well below the time Android waits before it reports the app as not responding.
+     */
+    static final long SYNCHRONOUS_SAVE_TIMEOUT_MILLIS = 3000;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    /**
+     * The save thread. All files are written and deleted on it, in the order the saves were
+     * requested, so an older snapshot that is still queued can't replace a newer one.
+     */
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     @Nullable private static WeakReference<TermuxService> sScheduledService;
@@ -101,7 +117,8 @@ public final class SessionPersistence {
     /**
      * Save the sessions of {@code service} now, with their transcripts if enabled.
      *
-     * @param synchronous Write the files before returning, like when the process may end soon.
+     * @param synchronous Wait until the files are written, like when the process may end soon. The
+     *                    wait is limited to {@link #SYNCHRONOUS_SAVE_TIMEOUT_MILLIS}.
      */
     @MainThread
     public static void saveNow(@Nullable TermuxService service, boolean synchronous) {
@@ -122,7 +139,7 @@ public final class SessionPersistence {
         Context context = service.getApplicationContext();
         File directory = getDirectory(context);
         if (!SessionsPreferences.isRestoreSessionsEnabled(context)) {
-            EXECUTOR.execute(() -> deleteDirectoryFiles(directory, null));
+            runOnSaveThread(() -> deleteDirectoryFiles(directory, null), synchronous);
             return;
         }
         boolean saveTranscripts = SessionsPreferences.isSaveTranscriptsEnabled(context);
@@ -148,6 +165,7 @@ public final class SessionPersistence {
             saved.workspaceId = info.workspaceId;
             saved.pinned = info.pinned;
             saved.profileId = info.profileId;
+            saved.failsafe = termuxSession.getExecutionCommand().isFailsafe;
             String cwd = session.getCwd();
             saved.workingDirectory = cwd != null ? cwd : termuxSession.getExecutionCommand().workingDirectory;
 
@@ -168,8 +186,41 @@ public final class SessionPersistence {
             snapshot.sessions.add(saved);
         }
 
-        Runnable write = () -> writeSnapshot(directory, snapshot, newTranscripts);
-        if (synchronous) write.run(); else EXECUTOR.execute(write);
+        runOnSaveThread(() -> writeSnapshot(directory, snapshot, newTranscripts), synchronous);
+    }
+
+    /**
+     * Run {@code task} on the save thread after the tasks queued before it.
+     *
+     * @param synchronous Wait until it finished, at most {@link #SYNCHRONOUS_SAVE_TIMEOUT_MILLIS}.
+     */
+    static void runOnSaveThread(@NonNull Runnable task, boolean synchronous) {
+        if (synchronous)
+            runOnSaveThreadAndWait(task, SYNCHRONOUS_SAVE_TIMEOUT_MILLIS);
+        else
+            EXECUTOR.execute(task);
+    }
+
+    /**
+     * Run {@code task} on the save thread after the tasks queued before it and wait until it
+     * finished, at most {@code timeoutMillis}. If the wait times out, the task still runs later, in
+     * order, so it still replaces what the older tasks wrote.
+     *
+     * @return If the task finished in time.
+     */
+    static boolean runOnSaveThreadAndWait(@NonNull Runnable task, long timeoutMillis) {
+        Future<?> future = EXECUTOR.submit(task);
+        try {
+            future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            Logger.logWarn(LOG_TAG, "Saving the sessions takes longer than " + timeoutMillis + "ms, it continues in the background");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to save sessions", e.getCause());
+        }
+        return false;
     }
 
     /** Get the handle of the current session of the activity, or the one it stored when it was stopped. */
@@ -181,8 +232,9 @@ public final class SessionPersistence {
         return preferences != null ? preferences.getCurrentSession() : null;
     }
 
-    private static synchronized void writeSnapshot(@NonNull File directory, @NonNull SessionSnapshot snapshot,
-                                                   @NonNull Map<String, String> newTranscripts) {
+    /** Write {@code snapshot} and its new transcripts. Must be run on the save thread. */
+    static synchronized void writeSnapshot(@NonNull File directory, @NonNull SessionSnapshot snapshot,
+                                           @NonNull Map<String, String> newTranscripts) {
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Failed to create " + directory);
             chmod(directory, 0700);
@@ -191,9 +243,15 @@ public final class SessionPersistence {
             for (SessionSnapshot.Session session : snapshot.sessions) {
                 if (!session.hasTranscript) continue;
                 File file = getTranscriptFile(directory, session.handle);
-                transcriptFileNames.add(file.getName());
                 String transcript = newTranscripts.get(session.handle);
-                if (transcript != null) writeFile(file, transcript);
+                if (transcript != null) {
+                    writeFile(file, transcript);
+                } else if (!file.isFile()) {
+                    // Deleted after the snapshot was taken, like with Delete saved history.
+                    session.hasTranscript = false;
+                    continue;
+                }
+                transcriptFileNames.add(file.getName());
             }
 
             writeFile(new File(directory, SNAPSHOT_FILE_NAME), snapshot.toJson());
@@ -233,11 +291,14 @@ public final class SessionPersistence {
         int restored = 0;
         for (SessionSnapshot.Session saved : snapshot.sessions) {
             if (restored >= MAX_SESSIONS) break;
-            TerminalProfile profile = ProfileStore.getProfile(context, saved.profileId);
             String workingDirectory = SessionStartup.resolveWorkingDirectory(saved.workingDirectory);
             if (workingDirectory == null) workingDirectory = TermuxConstants.TERMUX_HOME_DIR_PATH;
 
-            TermuxSession termuxSession = SessionStartup.createSession(context, service, profile, saved.name, workingDirectory, true);
+            // Failsafe sessions don't use profiles or startup automation, like when they were opened.
+            TermuxSession termuxSession = saved.failsafe ?
+                service.createTermuxSession(null, null, null, workingDirectory, true, saved.name) :
+                SessionStartup.createSession(context, service, ProfileStore.getProfile(context, saved.profileId),
+                    saved.name, workingDirectory, true);
             if (termuxSession == null) continue;
             restored++;
 
@@ -285,21 +346,40 @@ public final class SessionPersistence {
         emulator.append(bytes, bytes.length);
     }
 
-    /** Delete the saved transcripts and the restored transcripts of the sessions. */
-    public static void deleteSavedTranscripts(@NonNull Context context, @Nullable TermuxService service) {
-        if (service != null) {
-            for (TermuxSession session : service.getTermuxSessions()) {
-                SessionInfo info = SessionRegistry.peek(session.getTerminalSession().mHandle);
-                if (info != null) info.restoredTranscript = null;
+    /**
+     * Delete the saved transcripts and the restored transcripts of the sessions.
+     *
+     * The restored transcripts are removed from the sessions first, so they can't be viewed anymore
+     * and a later save can't write them again for restored sessions that were not shown yet. Then
+     * the files are deleted on the save thread, after the saves queued before.
+     */
+    @MainThread
+    public static void deleteSavedTranscripts(@NonNull Context context) {
+        SessionRegistry.clearRestoredTranscripts();
+        File directory = getDirectory(context);
+        runOnSaveThread(() -> deleteTranscriptFiles(directory), false);
+    }
+
+    /**
+     * Delete the transcript files in {@code directory} and save its snapshot without transcripts.
+     * Must be run on the save thread.
+     */
+    static void deleteTranscriptFiles(@NonNull File directory) {
+        SessionSnapshot snapshot = null;
+        File file = new File(directory, SNAPSHOT_FILE_NAME);
+        if (file.isFile()) {
+            try {
+                snapshot = SessionSnapshot.fromJson(readFile(file));
+            } catch (IOException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to read saved sessions", e);
             }
         }
-        File directory = getDirectory(context);
-        EXECUTOR.execute(() -> {
-            Set<String> keep = new HashSet<>();
-            keep.add(SNAPSHOT_FILE_NAME);
-            deleteDirectoryFiles(directory, keep);
-        });
-        if (service != null) scheduleSave(service);
+        if (snapshot == null) {
+            deleteDirectoryFiles(directory, Collections.singleton(SNAPSHOT_FILE_NAME));
+            return;
+        }
+        for (SessionSnapshot.Session session : snapshot.sessions) session.hasTranscript = false;
+        writeSnapshot(directory, snapshot, Collections.emptyMap());
     }
 
     @NonNull

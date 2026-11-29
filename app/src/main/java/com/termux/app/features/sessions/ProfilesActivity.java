@@ -41,10 +41,26 @@ public class ProfilesActivity extends AppCompatActivity {
 
     /** Get and clear the id of the profile the user asked to start a session with. */
     @Nullable
-    public static synchronized String takePendingSessionProfileId() {
+    private static synchronized String takePendingSessionProfileId() {
         String id = sPendingSessionProfileId;
         sPendingSessionProfileId = null;
         return id;
+    }
+
+    /**
+     * Start the session the user asked to start from the profiles manager, if any, once
+     * {@code activity} is connected to the service. Called when the activity starts and when the
+     * service connects, since an activity that Android recreated while the profiles manager was
+     * shown only connects to the service after it started.
+     *
+     * @return If a session was started.
+     */
+    public static boolean startPendingSession(@NonNull TermuxActivity activity) {
+        if (activity.getTermuxService() == null) return false;
+        TerminalProfile profile = ProfileStore.getProfile(activity, takePendingSessionProfileId());
+        if (profile == null) return false;
+        activity.getTermuxTerminalSessionClient().addNewSession(false, null, profile);
+        return true;
     }
 
     @Override
