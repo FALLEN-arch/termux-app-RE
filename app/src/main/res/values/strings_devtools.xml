@@ -65,6 +65,8 @@
     <string name="feature_devtools_git_unstage">Unstage</string>
     <string name="feature_devtools_git_diff">Diff</string>
     <string name="feature_devtools_git_diff_staged">Staged diff</string>
+    <string name="feature_devtools_git_truncated">This is long, so only the first %1$d KB are shown. Tap Open in terminal to see all of it.</string>
+    <string name="feature_devtools_git_open_in_terminal">Open in terminal</string>
     <string name="feature_devtools_git_switch">Switch to…</string>
     <string name="feature_devtools_git_create_branch">New branch…</string>
     <string name="feature_devtools_git_branch_name">Branch name</string>

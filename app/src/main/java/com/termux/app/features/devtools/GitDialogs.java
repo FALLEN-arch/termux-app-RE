@@ -339,7 +339,8 @@ public final class GitDialogs {
             if (result.isSuccessful() && !result.stdout.isEmpty()) {
                 text.append("\n---\n").append(result.stdout);
             }
-            showScrollableText(activity, commit.shortHash() + "  " + commit.subject, text.toString());
+            showScrollableText(activity, commit.shortHash() + "  " + commit.subject, text.toString(),
+                repo, "git show", GitCommands.showCommit(repo, commit.hash));
         });
     }
 
@@ -399,25 +400,39 @@ public final class GitDialogs {
                 activity.getString(staged
                     ? R.string.feature_devtools_git_diff_staged
                     : R.string.feature_devtools_git_diff),
-                diff);
+                diff, repo, "git diff", GitCommands.diff(repo, staged, path));
         });
     }
 
+    /**
+     * Show command output in a dialog. Long output is cut to {@link TruncatedText#MAX_DISPLAY_CHARS}
+     * so laying it out does not freeze the app, and {@code terminalArgv} can then be opened in a
+     * terminal session, where git shows all of it in its pager.
+     */
     private static void showScrollableText(@NonNull TermuxActivity activity, @NonNull String title,
-                                           @NonNull String text) {
+                                           @NonNull String text, @NonNull String repo,
+                                           @NonNull String sessionName, @NonNull List<String> terminalArgv) {
+        TruncatedText shown = TruncatedText.of(text, TruncatedText.MAX_DISPLAY_CHARS);
         ScrollView scroll = new ScrollView(activity);
         TextView view = new TextView(activity);
-        view.setText(text);
+        view.setText(shown.text);
         view.setTypeface(android.graphics.Typeface.MONOSPACE);
         view.setTextIsSelectable(true);
         int padding = SshManagerDialogs.dp(activity, 16);
         view.setPadding(padding, padding, padding, padding);
         scroll.addView(view);
-        new MaterialAlertDialogBuilder(activity)
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setView(scroll)
-            .setPositiveButton(R.string.feature_devtools_ok, null)
-            .show();
+            .setPositiveButton(R.string.feature_devtools_ok, null);
+        if (shown.truncated) {
+            builder.setMessage(activity.getString(R.string.feature_devtools_git_truncated,
+                TruncatedText.MAX_DISPLAY_CHARS / 1024));
+            builder.setNeutralButton(R.string.feature_devtools_git_open_in_terminal, (d, w) ->
+                TermuxSessionLauncher.runInNewSession(activity, sessionName,
+                    GitCommands.toShellCommand(terminalArgv), true, repo));
+        }
+        builder.show();
     }
 
     /** Network and credential operations run visibly in a terminal session so prompts work. */
