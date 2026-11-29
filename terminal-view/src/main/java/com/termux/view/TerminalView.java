@@ -611,6 +611,21 @@ public final class TerminalView extends View {
         return mTerminalBackgroundAlpha;
     }
 
+    /** Whether {@link #onDraw(Canvas)} paints the background color of the terminal, see {@link #setDrawTerminalBackgroundColor}. */
+    private boolean mDrawTerminalBackgroundColor;
+
+    /**
+     * Set whether to paint the background color of the terminal behind the text when no background
+     * image is set. By default the view shows what is behind it, like the window background, which
+     * the activity sets to the background color of its current session. That is not the color of the
+     * session of this view if views show different sessions, like the panes of a split screen.
+     */
+    public void setDrawTerminalBackgroundColor(boolean drawBackgroundColor) {
+        if (mDrawTerminalBackgroundColor == drawBackgroundColor) return;
+        mDrawTerminalBackgroundColor = drawBackgroundColor;
+        invalidate();
+    }
+
     /**
      * Use the renderer of another view, so that this view shows text with the same size and
      * typeface, like the views of the panes of a split screen.
@@ -1215,6 +1230,9 @@ public final class TerminalView extends View {
                 canvas.drawBitmap(mTerminalBackgroundImage, null, mTerminalBackgroundRect, null);
                 int bg = mEmulator.mColors.mCurrentColors[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND];
                 canvas.drawARGB(mTerminalBackgroundAlpha, (bg >> 16) & 0xFF, (bg >> 8) & 0xFF, bg & 0xFF);
+            } else if (mDrawTerminalBackgroundColor) {
+                // The renderer does not paint cells with the default background color.
+                canvas.drawColor(mEmulator.mColors.mCurrentColors[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND]);
             }
             // render the terminal view and highlight any selected text
             int[] sel = mDefaultSelectors;
