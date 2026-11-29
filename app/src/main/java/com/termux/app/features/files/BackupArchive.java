@@ -32,6 +32,8 @@ final class BackupArchive {
         void symlink(String target, String path) throws IOException;
         void chmod(String path, int mode) throws IOException;
         void rename(String from, String to) throws IOException;
+        /** The owner of the app's files. */
+        int uid();
     }
 
     /** The device's file system. */
@@ -60,6 +62,7 @@ final class BackupArchive {
         @Override public void rename(String from, String to) throws IOException {
             try { Os.rename(from, to); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
         }
+        @Override public int uid() { return Os.getuid(); }
     };
 
     private final Map<String, File> roots;
@@ -135,6 +138,8 @@ final class BackupArchive {
     String read(InputStream stream, boolean restore) throws Exception {
         Map<String, Integer> seen = new LinkedHashMap<>();
         List<Runnable> directoryTimes = new ArrayList<>();
+        Set<File> checkedParents = new HashSet<>();
+        Map<File, Integer> relaxed = new LinkedHashMap<>();
         long total = 0;
         try (DataInputStream in = new DataInputStream(new GZIPInputStream(stream))) {
             if (!MAGIC.equals(in.readUTF()) || in.readInt() != VERSION || !"com.termux.re".equals(in.readUTF()))
@@ -156,7 +161,8 @@ final class BackupArchive {
                 if (path.indexOf('/') != path.lastIndexOf('/') &&
                     !Integer.valueOf(1).equals(seen.get(path.substring(0, path.lastIndexOf('/')))))
                     throw new IOException("Missing parent directory");
-                File destination = restore ? safeDestination(path) : null;
+                // Validation compares each entry with the disk too, so a conflict fails before any write.
+                File destination = restore ? safeDestination(path) : checkDestination(path, type, checkedParents);
                 String link = type == 2 ? in.readUTF() : null;
                 if (link != null && link.indexOf('\0') >= 0) throw new IOException("Invalid link");
                 long length = type == 0 ? in.readLong() : 0;
@@ -164,13 +170,17 @@ final class BackupArchive {
                 if (length < 0 || length > 20L * 1024 * 1024 * 1024 || total < 0 || total > 20L * 1024 * 1024 * 1024)
                     throw new IOException("Archive exceeds 20 GiB safety limit");
                 if (!restore) { transfer(in, null, length, path); continue; }
+                Node existing = disk.lstat(destination.getPath());
                 if (type == 1) {
-                    if (!destination.exists() && !destination.mkdir()) throw new IOException("Cannot create " + destination);
-                    if (!isDirectory(destination)) throw new IOException("Directory conflict: " + destination);
+                    if (existing == null) {
+                        makeWritable(destination.getParentFile(), relaxed);
+                        if (!destination.mkdir()) throw new IOException("Cannot create " + destination);
+                    } else if (existing.type != FileRules.DIRECTORY) throw new IOException("Directory conflict: " + destination);
                     File dir = destination; int permissions = mode; long modified = time;
                     directoryTimes.add(() -> { try { disk.chmod(dir.getPath(), permissions); dir.setLastModified(modified * 1000); } catch (Exception e) { throw new IllegalStateException(e); } });
                 } else {
-                    if (destination.isDirectory()) throw new IOException("File/directory conflict: " + destination);
+                    if (existing != null && existing.type == FileRules.DIRECTORY) throw new IOException("File/directory conflict: " + destination);
+                    makeWritable(destination.getParentFile(), relaxed);
                     File temp = File.createTempFile(".files-restore-", ".tmp", destination.getParentFile());
                     try {
                         if (type == 2) { if (!temp.delete()) throw new IOException("Cannot prepare link"); disk.symlink(link, temp.getPath()); }
@@ -183,6 +193,8 @@ final class BackupArchive {
                 }
             }
             if (in.read() != -1) throw new IOException("Unexpected trailing archive data");
+            // Folders from the archive then get their archived permissions.
+            restoreModes(relaxed);
             Collections.reverse(directoryTimes);
             for (Runnable finish : directoryTimes) finish.run();
             Set<String> actualRoots = new TreeSet<>();
@@ -195,7 +207,57 @@ final class BackupArchive {
             if (seen.size() > 20) preview.append("\n… and ").append(seen.size() - 20).append(" more entries");
             return "App version: " + version + "\nIncluded roots: " + actualRoots +
                 "\nEntries: " + seen.size() + "\nFile bytes: " + total + "\nPaths to restore:" + preview;
+        } finally {
+            // A failed or cancelled restore must not leave read-only folders writable.
+            try { restoreModes(relaxed); } catch (IOException e) { /* Already failing. */ }
         }
+    }
+    /**
+     * Where an entry is restored, checked against what is on disk without changing anything: the
+     * entry must not conflict with it, and the restore must be able to write to its folder and set
+     * the permissions of an existing folder, which only the owner can.
+     */
+    private File checkDestination(String path, int type, Set<File> checkedParents) throws IOException {
+        int slash = path.indexOf('/');
+        File root = roots.get(path.substring(0, slash));
+        if (root == null) throw new IOException("Unknown root");
+        File destination = new File(root, path.substring(slash + 1));
+        File parent = destination.getParentFile();
+        // Folders from the archive are checked as entries before their contents; this also checks the roots.
+        if (checkedParents.add(parent)) {
+            Node node = disk.lstat(parent.getPath());
+            if (node != null && node.type != FileRules.DIRECTORY) throw new IOException("Unsafe destination parent: " + parent);
+            if (node != null && !FileRules.ownerCanWrite(node.mode) && node.uid != disk.uid())
+                throw new IOException("Cannot write to " + parent);
+        }
+        Node existing = disk.lstat(destination.getPath());
+        String conflict = FileRules.restoreConflict(type, existing == null ? FileRules.NONE : existing.type);
+        if (conflict != null) throw new IOException(conflict + ": " + destination);
+        if (type == FileRules.DIRECTORY && existing != null && existing.uid != disk.uid())
+            throw new IOException("Cannot change the permissions of " + destination);
+        return destination;
+    }
+    /**
+     * Adds owner write and search permission to a folder that lacks it, like Go's read-only module
+     * folders, and remembers its permissions for {@link #restoreModes}.
+     */
+    private void makeWritable(File folder, Map<File, Integer> relaxed) throws IOException {
+        if (relaxed.containsKey(folder)) return;
+        Node node = disk.lstat(folder.getPath());
+        if (node == null || FileRules.ownerCanWrite(node.mode)) return;
+        disk.chmod(folder.getPath(), node.mode | 0300);
+        relaxed.put(folder, node.mode);
+    }
+    /** Puts back the permissions {@link #makeWritable} changed, innermost folder first. */
+    private void restoreModes(Map<File, Integer> relaxed) throws IOException {
+        List<Map.Entry<File, Integer>> folders = new ArrayList<>(relaxed.entrySet());
+        relaxed.clear();
+        Collections.reverse(folders);
+        IOException failure = null;
+        for (Map.Entry<File, Integer> folder : folders) {
+            try { disk.chmod(folder.getKey().getPath(), folder.getValue()); } catch (IOException e) { if (failure == null) failure = e; }
+        }
+        if (failure != null) throw failure;
     }
     private File safeDestination(String path) throws Exception {
         int slash = path.indexOf('/');

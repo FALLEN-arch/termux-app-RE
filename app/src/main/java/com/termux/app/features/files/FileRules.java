@@ -27,6 +27,24 @@ public final class FileRules {
 
     /** Entry types, as stored in backup archives. {@link #OTHER} is never stored. */
     public static final int FILE = 0, DIRECTORY = 1, LINK = 2, OTHER = 3;
+    /** Nothing on disk. */
+    public static final int NONE = -1;
+
+    /**
+     * Why a restore cannot put an archive entry of {@code archiveType} where the disk has
+     * {@code diskType}, or null if it can. A folder merges into a folder, and a file or link replaces
+     * anything but a folder; a link on disk is replaced, never followed.
+     */
+    public static String restoreConflict(int archiveType, int diskType) {
+        if (archiveType == DIRECTORY)
+            return diskType == NONE || diskType == DIRECTORY ? null : "A file or link is in the way of a folder";
+        return diskType == DIRECTORY ? "A folder is in the way of a file" : null;
+    }
+
+    /** Whether the owner can add and remove entries in a folder with these permission bits. */
+    public static boolean ownerCanWrite(int mode) {
+        return (mode & 0300) == 0300;
+    }
 
     /**
      * The cache and temporary folders, as archive paths, whose contents a backup can skip. Only these

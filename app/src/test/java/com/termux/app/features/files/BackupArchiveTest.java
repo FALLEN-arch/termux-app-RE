@@ -1,5 +1,6 @@
 package com.termux.app.features.files;
 
+import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -33,6 +34,26 @@ public class BackupArchiveTest {
         @Override public void symlink(String target, String path) throws IOException { Files.createSymbolicLink(Paths.get(path), Paths.get(target)); }
         @Override public void chmod(String path, int mode) throws IOException { Files.setPosixFilePermissions(Paths.get(path), permissions(mode)); }
         @Override public void rename(String from, String to) throws IOException { Files.move(Paths.get(from), Paths.get(to), StandardCopyOption.ATOMIC_MOVE); }
+        @Override public int uid() { return OWNER; }
+    }
+
+    /** The user the tests run as. */
+    static final int OWNER;
+    static {
+        try {
+            Path probe = Files.createTempFile("owner", null);
+            OWNER = (Integer) Files.getAttribute(probe, "unix:uid");
+            Files.delete(probe);
+        } catch (IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /** Read-only folders made by a test would stop the temporary folder from being deleted. */
+    @After public void makeWritable() throws IOException {
+        try (java.util.stream.Stream<Path> paths = Files.walk(temporary.getRoot().toPath())) {
+            paths.filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)).forEach(path -> path.toFile().setWritable(true, true));
+        }
     }
 
     static Set<PosixFilePermission> permissions(int mode) {
@@ -184,6 +205,118 @@ public class BackupArchiveTest {
         } finally {
             assertTrue(locked.setReadable(true, true));
         }
+    }
+
+    private void entry(DataOutputStream out, String path, int type, int mode, String content) throws IOException {
+        out.writeUTF(path); out.writeByte(type); out.writeInt(mode); out.writeLong(123);
+        if (type == FileRules.LINK) out.writeUTF(content);
+        if (type == FileRules.FILE) {
+            byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+            out.writeLong(bytes.length); out.write(bytes);
+        }
+    }
+    /** Validates, then restores, like BackupService. */
+    private static void restore(BackupArchive archive, byte[] bytes) throws Exception {
+        archive.read(new ByteArrayInputStream(bytes), false);
+        archive.read(new ByteArrayInputStream(bytes), true);
+    }
+    private static void validationFails(BackupArchive archive, byte[] bytes, String reason) throws Exception {
+        try {
+            archive.read(new ByteArrayInputStream(bytes), false);
+            fail("Accepted: " + reason);
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(reason));
+        }
+    }
+    private static int mode(File file) throws IOException {
+        return (Integer) Files.getAttribute(file.toPath(), "unix:mode", LinkOption.NOFOLLOW_LINKS) & 07777;
+    }
+
+    @Test public void conflictsWithTheDiskFailBeforeAnyWrite() throws Exception {
+        Map<String, File> roots = roots("conflicts");
+        File home = roots.get("home");
+        write(new File(home, "file"), "old");
+        assertTrue(new File(home, "folder").mkdir());
+        Files.createSymbolicLink(new File(home, "link").toPath(), Paths.get("folder"));
+        BackupArchive archive = new BackupArchive(roots, p -> {}, new HostDisk());
+        String[][] cases = {{"file", "1", "in the way of a folder"}, {"folder", "0", "in the way of a file"},
+            {"link", "1", "in the way of a folder"}};
+        for (String[] conflict : cases) {
+            validationFails(archive, archive("com.termux.re", out -> {
+                entry(out, "home/first", FileRules.FILE, 0600, "new");
+                entry(out, "home/" + conflict[0], Integer.parseInt(conflict[1]), 0700, "");
+            }), conflict[2]);
+            assertFalse(new File(home, "first").exists());
+        }
+        assertEquals("old", new String(Files.readAllBytes(new File(home, "file").toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test public void linkOnDiskIsReplacedNotFollowed() throws Exception {
+        Map<String, File> roots = roots("replace");
+        File home = roots.get("home");
+        assertTrue(new File(home, "target").mkdir());
+        Files.createSymbolicLink(new File(home, "storage").toPath(), Paths.get("target"));
+        restore(new BackupArchive(roots, p -> {}, new HostDisk()), archive("com.termux.re", out ->
+            entry(out, "home/storage", FileRules.FILE, 0600, "file")));
+        assertFalse(Files.isSymbolicLink(new File(home, "storage").toPath()));
+        assertEquals("file", new String(Files.readAllBytes(new File(home, "storage").toPath()), StandardCharsets.UTF_8));
+        assertTrue(new File(home, "target").isDirectory());
+    }
+
+    @Test public void readOnlyFoldersAreRestoredInto() throws Exception {
+        Map<String, File> roots = roots("readonly");
+        File home = roots.get("home"), module = new File(home, "go/mod");
+        write(new File(module, "f"), "old");
+        // Like Go's module cache: read-only folders, in a read-only root.
+        for (File folder : new File[]{module, module.getParentFile(), home}) assertTrue(folder.setWritable(false, false));
+        restore(new BackupArchive(roots, p -> {}, new HostDisk()), archive("com.termux.re", out -> {
+            entry(out, "home/go", FileRules.DIRECTORY, 0555, "");
+            entry(out, "home/go/mod", FileRules.DIRECTORY, 0555, "");
+            entry(out, "home/go/mod/f", FileRules.FILE, 0444, "new");
+            entry(out, "home/added", FileRules.FILE, 0600, "added");
+        }));
+        assertEquals("new", new String(Files.readAllBytes(new File(module, "f").toPath()), StandardCharsets.UTF_8));
+        assertTrue(new File(home, "added").isFile());
+        assertEquals(0555, mode(module));
+        assertEquals(0555, mode(module.getParentFile()));
+        // Not in the archive: its own permissions come back.
+        assertEquals(0555, mode(home));
+    }
+
+    @Test public void foldersOfAnotherUserFailValidation() throws Exception {
+        Map<String, File> roots = roots("foreign");
+        File home = roots.get("home");
+        assertTrue(new File(home, "folder").mkdir());
+        BackupArchive.Disk foreign = new HostDisk() {
+            @Override public int uid() { return OWNER + 1; }
+        };
+        BackupArchive archive = new BackupArchive(roots, p -> {}, foreign);
+        validationFails(archive, archive("com.termux.re", out -> entry(out, "home/folder", FileRules.DIRECTORY, 0700, "")),
+            "Cannot change the permissions");
+        assertTrue(home.setWritable(false, false));
+        validationFails(archive, archive("com.termux.re", out -> entry(out, "home/file", FileRules.FILE, 0600, "x")),
+            "Cannot write to");
+        assertFalse(new File(home, "file").exists());
+    }
+
+    @Test public void failedRestorePutsPermissionsBack() throws Exception {
+        Map<String, File> roots = roots("cancel");
+        File home = roots.get("home");
+        assertTrue(home.setWritable(false, false));
+        int before = mode(home);
+        boolean[] restoring = {false};
+        BackupArchive archive = new BackupArchive(roots, p -> {
+            if (restoring[0] && p.equals("home/b")) throw new IOException("Cancelled");
+        }, new HostDisk());
+        byte[] bytes = archive("com.termux.re", out -> {
+            entry(out, "home/a", FileRules.FILE, 0600, "a");
+            entry(out, "home/b", FileRules.FILE, 0600, "b");
+        });
+        archive.read(new ByteArrayInputStream(bytes), false);
+        restoring[0] = true;
+        try { archive.read(new ByteArrayInputStream(bytes), true); fail(); } catch (IOException expected) {}
+        assertTrue(new File(home, "a").isFile());
+        assertEquals(before, mode(home));
     }
 
     @Test public void cacheRuleAppliesToFoldersOnly() throws Exception {
