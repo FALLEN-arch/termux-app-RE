@@ -395,6 +395,10 @@ public final class ExtraKeysView extends GridLayout {
         if (extraKeysInfo == null)
             return;
 
+        // The keys are replaced, so a key held now must not keep repeating or showing its popup.
+        stopScheduledExecutors();
+        dismissPopup();
+
         for(SpecialButtonState state : mSpecialButtons.values())
             state.buttons = new ArrayList<>();
 
@@ -454,6 +458,8 @@ public final class ExtraKeysView extends GridLayout {
                         case MotionEvent.ACTION_CANCEL:
                             view.setBackgroundColor(getRestingBackgroundColor(buttonInfo));
                             stopScheduledExecutors();
+                            // Otherwise the next key released would be taken for a swipe to the popup.
+                            dismissPopup();
                             return true;
 
                         case MotionEvent.ACTION_UP:
@@ -589,8 +595,9 @@ public final class ExtraKeysView extends GridLayout {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        // Do not keep repeating a key if the view is detached while the key is held.
+        // Do not keep repeating a key or showing its popup if the view is detached while the key is held.
         stopScheduledExecutors();
+        dismissPopup();
     }
 
     public class SpecialButtonsLongHoldRunnable implements Runnable {
@@ -636,10 +643,13 @@ public final class ExtraKeysView extends GridLayout {
         mPopupWindow.showAsDropDown(view, 0, -2 * height);
     }
 
+    /** Dismiss the popup shown by a swipe up on a key, if shown. */
     public void dismissPopup() {
-        mPopupWindow.setContentView(null);
-        mPopupWindow.dismiss();
+        if (mPopupWindow == null) return;
+        PopupWindow popupWindow = mPopupWindow;
         mPopupWindow = null;
+        popupWindow.dismiss();
+        popupWindow.setContentView(null);
     }
 
 
