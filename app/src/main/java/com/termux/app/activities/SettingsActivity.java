@@ -3,6 +3,8 @@ package com.termux.app.activities;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
@@ -71,19 +73,38 @@ public class SettingsActivity extends AppCompatActivity {
 
     public static class RootPreferencesFragment extends PreferenceFragmentCompat {
 
+        private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+        /**
+         * Which preferences were visible before searching. Taken once the preferences that are
+         * only shown for installed plugins and some builds were set, see {@link #onConfigured()}.
+         */
         private final java.util.Map<String, Boolean> mVisibilitySnapshot = new java.util.HashMap<>();
+        private boolean mConfigured;
+        private String mQuery = "";
 
         /** Root-level search: show only preferences (and categories) whose title/summary matches. */
         public void filterSettings(@NonNull String rawQuery) {
+            mQuery = rawQuery.trim().toLowerCase(java.util.Locale.US);
+            // Until the configuration finishes, the visibility is not known yet. It filters then.
+            if (mConfigured) applyFilter();
+        }
+
+        /** Called on the main thread when the visibility of all preferences was set. */
+        private void onConfigured() {
             androidx.preference.PreferenceScreen screen = getPreferenceScreen();
             if (screen == null) return;
-            String query = rawQuery.trim().toLowerCase(java.util.Locale.US);
-            if (mVisibilitySnapshot.isEmpty()) snapshotVisibility(screen);
-            if (query.isEmpty()) {
-                restoreVisibility(screen);
-                return;
-            }
-            filterGroup(screen, query);
+            mConfigured = true;
+            snapshotVisibility(screen);
+            // Like a query restored after a rotation, typed before the configuration finished.
+            applyFilter();
+        }
+
+        private void applyFilter() {
+            androidx.preference.PreferenceScreen screen = getPreferenceScreen();
+            if (screen == null) return;
+            if (mQuery.isEmpty()) restoreVisibility(screen);
+            else filterGroup(screen, mQuery, false);
         }
 
         private void snapshotVisibility(androidx.preference.PreferenceGroup group) {
@@ -103,17 +124,24 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        private boolean filterGroup(androidx.preference.PreferenceGroup group, String query) {
+        /**
+         * Show the preferences of {@code group} that match {@code query}, or all of them with
+         * {@code showAll}, like when the title of the category matches. Return whether any is shown.
+         */
+        private boolean filterGroup(androidx.preference.PreferenceGroup group, String query, boolean showAll) {
             boolean anyMatch = false;
             for (int i = 0; i < group.getPreferenceCount(); i++) {
                 Preference p = group.getPreference(i);
+                // Never surface preferences hidden for other reasons (e.g. uninstalled plugins).
+                Boolean snap = p.getKey() == null ? null : mVisibilitySnapshot.get(p.getKey());
                 boolean match;
-                if (p instanceof androidx.preference.PreferenceGroup) {
-                    match = filterGroup((androidx.preference.PreferenceGroup) p, query) || matches(p, query);
+                if (snap != null && !snap) {
+                    match = false;
+                } else if (p instanceof androidx.preference.PreferenceGroup) {
+                    // A category is shown with the rows it shows, never as a bare header.
+                    match = filterGroup((androidx.preference.PreferenceGroup) p, query, showAll || matches(p, query));
                 } else {
-                    // Never surface preferences hidden for other reasons (e.g. uninstalled plugins).
-                    Boolean snap = p.getKey() == null ? null : mVisibilitySnapshot.get(p.getKey());
-                    match = (snap == null || snap) && matches(p, query);
+                    match = showAll || matches(p, query);
                 }
                 p.setVisible(match);
                 anyMatch = anyMatch || match;
@@ -139,15 +167,27 @@ public class SettingsActivity extends AppCompatActivity {
             configureUpdatePreferences(context);
             configureFeatureLinks(context);
 
+            configureAboutPreference(context);
+
             new Thread() {
                 @Override
                 public void run() {
-                    configureTermuxAPIPreference(context);
-                    configureTermuxFloatPreference(context);
-                    configureTermuxTaskerPreference(context);
-                    configureTermuxWidgetPreference(context);
-                    configureAboutPreference(context);
-                    configureDonatePreference(context);
+                    // Looking up the plugins and the signing certificate is slow, so it is done
+                    // here, and the preferences are changed on the main thread.
+                    // If failed to get app preferences, then likely app is not installed, so do not show its preference
+                    boolean termuxAPIInstalled = TermuxAPIAppSharedPreferences.build(context, false) != null;
+                    boolean termuxFloatInstalled = TermuxFloatAppSharedPreferences.build(context, false) != null;
+                    boolean termuxTaskerInstalled = TermuxTaskerAppSharedPreferences.build(context, false) != null;
+                    boolean termuxWidgetInstalled = TermuxWidgetAppSharedPreferences.build(context, false) != null;
+                    Boolean showDonate = shouldShowDonatePreference(context);
+                    MAIN_HANDLER.post(() -> {
+                        setPreferenceVisible("termux_api", termuxAPIInstalled);
+                        setPreferenceVisible("termux_float", termuxFloatInstalled);
+                        setPreferenceVisible("termux_tasker", termuxTaskerInstalled);
+                        setPreferenceVisible("termux_widget", termuxWidgetInstalled);
+                        configureDonatePreference(context, showDonate);
+                        onConfigured();
+                    });
                 }
             }.start();
         }
@@ -192,40 +232,9 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        private void configureTermuxAPIPreference(@NonNull Context context) {
-            Preference termuxAPIPreference = findPreference("termux_api");
-            if (termuxAPIPreference != null) {
-                TermuxAPIAppSharedPreferences preferences = TermuxAPIAppSharedPreferences.build(context, false);
-                // If failed to get app preferences, then likely app is not installed, so do not show its preference
-                termuxAPIPreference.setVisible(preferences != null);
-            }
-        }
-
-        private void configureTermuxFloatPreference(@NonNull Context context) {
-            Preference termuxFloatPreference = findPreference("termux_float");
-            if (termuxFloatPreference != null) {
-                TermuxFloatAppSharedPreferences preferences = TermuxFloatAppSharedPreferences.build(context, false);
-                // If failed to get app preferences, then likely app is not installed, so do not show its preference
-                termuxFloatPreference.setVisible(preferences != null);
-            }
-        }
-
-        private void configureTermuxTaskerPreference(@NonNull Context context) {
-            Preference termuxTaskerPreference = findPreference("termux_tasker");
-            if (termuxTaskerPreference != null) {
-                TermuxTaskerAppSharedPreferences preferences = TermuxTaskerAppSharedPreferences.build(context, false);
-                // If failed to get app preferences, then likely app is not installed, so do not show its preference
-                termuxTaskerPreference.setVisible(preferences != null);
-            }
-        }
-
-        private void configureTermuxWidgetPreference(@NonNull Context context) {
-            Preference termuxWidgetPreference = findPreference("termux_widget");
-            if (termuxWidgetPreference != null) {
-                TermuxWidgetAppSharedPreferences preferences = TermuxWidgetAppSharedPreferences.build(context, false);
-                // If failed to get app preferences, then likely app is not installed, so do not show its preference
-                termuxWidgetPreference.setVisible(preferences != null);
-            }
+        private void setPreferenceVisible(@NonNull String key, boolean visible) {
+            Preference preference = findPreference(key);
+            if (preference != null) preference.setVisible(visible);
         }
 
         private void configureUpdatePreferences(@NonNull Context context) {
@@ -286,21 +295,27 @@ public class SettingsActivity extends AppCompatActivity {
             }
         }
 
-        private void configureDonatePreference(@NonNull Context context) {
+        /**
+         * Whether to show the donation link, or {@code null} to keep its visibility if the signing
+         * certificate is not known.
+         */
+        @androidx.annotation.Nullable
+        private static Boolean shouldShowDonatePreference(@NonNull Context context) {
+            String signingCertificateSHA256Digest = PackageUtils.getSigningCertificateSHA256DigestForPackage(context);
+            if (signingCertificateSHA256Digest == null) return null;
+            // If APK is a Google Playstore release, then do not show the donation link
+            // since Termux isn't exempted from the playstore policy donation links restriction
+            // Check Fund solicitations: https://pay.google.com/intl/en_in/about/policy/
+            String apkRelease = TermuxUtils.getAPKRelease(signingCertificateSHA256Digest);
+            return !(apkRelease == null || apkRelease.equals(TermuxConstants.APK_RELEASE_GOOGLE_PLAYSTORE_SIGNING_CERTIFICATE_SHA256_DIGEST));
+        }
+
+        private void configureDonatePreference(@NonNull Context context, @androidx.annotation.Nullable Boolean showDonate) {
             Preference donatePreference = findPreference("donate");
             if (donatePreference != null) {
-                String signingCertificateSHA256Digest = PackageUtils.getSigningCertificateSHA256DigestForPackage(context);
-                if (signingCertificateSHA256Digest != null) {
-                    // If APK is a Google Playstore release, then do not show the donation link
-                    // since Termux isn't exempted from the playstore policy donation links restriction
-                    // Check Fund solicitations: https://pay.google.com/intl/en_in/about/policy/
-                    String apkRelease = TermuxUtils.getAPKRelease(signingCertificateSHA256Digest);
-                    if (apkRelease == null || apkRelease.equals(TermuxConstants.APK_RELEASE_GOOGLE_PLAYSTORE_SIGNING_CERTIFICATE_SHA256_DIGEST)) {
-                        donatePreference.setVisible(false);
-                        return;
-                    } else {
-                        donatePreference.setVisible(true);
-                    }
+                if (showDonate != null) {
+                    donatePreference.setVisible(showDonate);
+                    if (!showDonate) return;
                 }
 
                 donatePreference.setOnPreferenceClickListener(preference -> {
