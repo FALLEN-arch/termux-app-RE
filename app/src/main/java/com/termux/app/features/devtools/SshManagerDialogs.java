@@ -35,6 +35,15 @@ public final class SshManagerDialogs {
 
     private SshManagerDialogs() {}
 
+    /**
+     * Whether {@code activity} can't show dialogs anymore. Check it in every callback that comes
+     * after a background command: the activity is also destroyed without finishing when it is
+     * recreated, and showing a dialog on it then crashes the app.
+     */
+    static boolean isGone(@NonNull TermuxActivity activity) {
+        return activity.isFinishing() || activity.isDestroyed();
+    }
+
     /** Whether the openssh package (the {@code ssh} binary) is installed. */
     public static boolean isSshInstalled() {
         return new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/ssh").canExecute();
@@ -308,6 +317,7 @@ public final class SshManagerDialogs {
                     keyPath, passphrase.getText().toString(), "");
                 TermuxCommandRunner.run(activity,
                     argv.toArray(new String[0]), null, null, 60000, result -> {
+                        if (isGone(activity)) return;
                         if (result.isSuccessful()) {
                             Toast.makeText(activity, R.string.feature_devtools_ssh_key_generated,
                                 Toast.LENGTH_SHORT).show();

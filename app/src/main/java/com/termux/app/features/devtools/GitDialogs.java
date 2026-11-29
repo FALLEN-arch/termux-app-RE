@@ -1,5 +1,6 @@
 package com.termux.app.features.devtools;
 
+import android.app.Dialog;
 import android.app.ProgressDialog;
 import android.text.InputType;
 import android.view.View;
@@ -14,6 +15,8 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
@@ -424,22 +427,41 @@ public final class GitDialogs {
         TermuxSessionLauncher.runInNewSession(activity, "git " + sessionName, command, true, repo);
     }
 
+    /**
+     * Run a git command in the background with a progress dialog, then call {@code callback}. The
+     * callback is not called if the activity went away meanwhile: it is also destroyed without
+     * finishing when it is recreated, like after a night mode or style change, and a dialog shown
+     * on it then would crash the app and end all sessions.
+     */
     private static void runGit(@NonNull TermuxActivity activity, @NonNull List<String> argv,
                                @NonNull TermuxCommandRunner.Callback callback) {
-        if (activity.isFinishing()) return;
+        if (SshManagerDialogs.isGone(activity)) return;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setMessage(activity.getString(R.string.feature_devtools_git_running));
         progress.setCancelable(false);
         progress.show();
-        TermuxCommandRunner.run(activity, argv.toArray(new String[0]), null, null, 120000, result -> {
-            try {
-                progress.dismiss();
-            } catch (IllegalArgumentException e) {
-                // Activity went away while the command ran.
+        // Close the progress dialog while its window still exists if the activity is destroyed.
+        DefaultLifecycleObserver observer = new DefaultLifecycleObserver() {
+            @Override
+            public void onDestroy(@NonNull LifecycleOwner owner) {
+                dismissQuietly(progress);
             }
-            if (activity.isFinishing()) return;
+        };
+        activity.getLifecycle().addObserver(observer);
+        TermuxCommandRunner.run(activity, argv.toArray(new String[0]), null, null, 120000, result -> {
+            activity.getLifecycle().removeObserver(observer);
+            dismissQuietly(progress);
+            if (SshManagerDialogs.isGone(activity)) return;
             callback.onResult(result);
         });
+    }
+
+    private static void dismissQuietly(@NonNull Dialog dialog) {
+        try {
+            if (dialog.isShowing()) dialog.dismiss();
+        } catch (RuntimeException e) {
+            // The window of the activity is already gone.
+        }
     }
 
     private static void toastResult(@NonNull TermuxActivity activity,
