@@ -50,9 +50,9 @@ import java.util.concurrent.TimeoutException;
  * Processes can't be restored, so the sessions are recreated with the same names, workspaces,
  * pinning, profiles and working directories, and start new shells. Failsafe sessions are restored
  * as failsafe sessions, so they don't run the startup commands they may have been opened to fix.
- * If enabled, the transcript of
- * each session is saved too, capped to a number of lines, and shown as read-only history above
- * the first prompt of the restored session and in a viewer from the session menu.
+ * If enabled, the transcript of each session is saved too, capped to a number of lines, and shown
+ * as read-only history above the first prompt of the restored session and in a viewer from the
+ * session menu.
  *
  * The data is stored in the app's private no_backup directory, not in $HOME, readable only by the
  * app user.
