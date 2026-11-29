@@ -7,6 +7,8 @@ import android.view.DragEvent;
 import android.view.View;
 import android.widget.*;
 
+import androidx.annotation.Nullable;
+
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -59,30 +61,41 @@ public final class InputUi {
                 });
     }
 
-    static void error(TermuxActivity a, Exception e) {
-        if (!a.isFinishing())
-            new MaterialAlertDialogBuilder(a)
-                    .setTitle(a.getString(com.termux.R.string.feature_input_text_19))
-                    .setMessage(e.getMessage())
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
+    /**
+     * Show an error. {@code message} says what failed in plain words. The error the system
+     * reported, if there is an {@code e}, follows it as details.
+     */
+    static void error(TermuxActivity a, String message, @Nullable Exception e) {
+        if (a.isFinishing()) return;
+        new MaterialAlertDialogBuilder(a)
+                .setTitle(a.getString(com.termux.R.string.feature_input_error_title))
+                .setMessage(withDetails(a, message, e))
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    /** {@code message}, followed by the error the system reported if there is an {@code e}. */
+    static String withDetails(TermuxActivity a, String message, @Nullable Exception e) {
+        if (e == null) return message;
+        String details = e.getMessage() != null ? e.getMessage() : e.toString();
+        return a.getString(com.termux.R.string.feature_input_error_with_details, message, details);
     }
 
     public static void palette(TermuxActivity a) {
         LinearLayout content = column(a);
         EditText search =
-                field(a, content, a.getString(com.termux.R.string.feature_input_text_20), "");
+                field(a, content, a.getString(com.termux.R.string.feature_input_palette_search_hint), "");
         search.setSingleLine(true);
         ListView view = new ListView(a);
         content.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
         button(
                 a,
                 content,
-                a.getString(com.termux.R.string.feature_input_text_21),
+                a.getString(com.termux.R.string.feature_input_manage_saved_commands),
                 () -> commands(a));
         androidx.appcompat.app.AlertDialog dialog =
                 new MaterialAlertDialogBuilder(a)
-                        .setTitle(a.getString(com.termux.R.string.feature_input_text_22))
+                        .setTitle(a.getString(com.termux.R.string.feature_input_palette_title))
                         .setView(content)
                         .setNegativeButton(android.R.string.cancel, null)
                         .create();
@@ -130,7 +143,7 @@ public final class InputUi {
         BottomSheetDialog dialog = new BottomSheetDialog(a);
         LinearLayout content = column(a);
         TextView title = new TextView(a);
-        title.setText(a.getString(com.termux.R.string.feature_input_text_23));
+        title.setText(a.getString(com.termux.R.string.feature_input_quick_title));
         title.setTextSize(22);
         content.addView(title);
         List<InputActions.Action> actions = InputActions.all(a);
@@ -156,7 +169,7 @@ public final class InputUi {
         button(
                 a,
                 content,
-                a.getString(com.termux.R.string.feature_input_text_21),
+                a.getString(com.termux.R.string.feature_input_manage_saved_commands),
                 () -> {
                     dialog.dismiss();
                     commands(a);
@@ -170,11 +183,11 @@ public final class InputUi {
     static void commands(TermuxActivity a) {
         org.json.JSONArray saved = InputActions.saved(a);
         List<String> titles = new ArrayList<>();
-        titles.add(a.getString(com.termux.R.string.feature_input_text_24));
+        titles.add(a.getString(com.termux.R.string.feature_input_saved_commands_add));
         for (int i = 0; i < saved.length(); i++)
             titles.add(saved.optJSONObject(i).optString("title"));
         new MaterialAlertDialogBuilder(a)
-                .setTitle(a.getString(com.termux.R.string.feature_input_text_25))
+                .setTitle(a.getString(com.termux.R.string.feature_input_saved_commands_title))
                 .setItems(
                         titles.toArray(new String[0]),
                         (d, w) -> {
@@ -185,27 +198,27 @@ public final class InputUi {
                                                 a,
                                                 form,
                                                 a.getString(
-                                                        com.termux.R.string.feature_input_text_26),
+                                                        com.termux.R.string.feature_input_saved_command_name_hint),
                                                 "");
                                 EditText cmd =
                                         field(
                                                 a,
                                                 form,
                                                 a.getString(
-                                                        com.termux.R.string.feature_input_text_27),
+                                                        com.termux.R.string.feature_input_saved_command_text_hint),
                                                 "");
                                 androidx.appcompat.app.AlertDialog editor =
                                         new MaterialAlertDialogBuilder(a)
                                                 .setTitle(
                                                         a.getString(
                                                                 com.termux.R.string
-                                                                        .feature_input_text_28))
+                                                                        .feature_input_saved_command_editor_title))
                                                 .setView(form)
                                                 .setNegativeButton(android.R.string.cancel, null)
                                                 .setPositiveButton(
                                                         a.getString(
                                                                 com.termux.R.string
-                                                                        .feature_input_text_29),
+                                                                        .feature_input_save),
                                                         null)
                                                 .create();
                                 editor.setOnShowListener(
@@ -219,7 +232,7 @@ public final class InputUi {
                                                                                 a.getString(
                                                                                         com.termux.R
                                                                                                 .string
-                                                                                                .feature_input_text_30));
+                                                                                                .feature_input_saved_command_missing));
                                                                         return;
                                                                     }
                                                                     InputActions.saveCommand(
@@ -238,10 +251,10 @@ public final class InputUi {
                                                 new String[] {
                                                     a.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_14),
+                                                                    .feature_input_use_command_title),
                                                     a.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_31)
+                                                                    .feature_input_saved_command_delete)
                                                 },
                                                 (x, choice) -> {
                                                     if (choice == 0)
@@ -287,7 +300,7 @@ public final class InputUi {
                                 b.setOnClickListener(v -> InputActions.execute(a, action));
                             }
                     MaterialButton edit = new MaterialButton(a);
-                    edit.setText(a.getString(com.termux.R.string.feature_input_text_32));
+                    edit.setText(a.getString(com.termux.R.string.feature_input_toolbar_edit));
                     edit.setAllCaps(false);
                     styleToolbarButton(a, edit);
                     row.addView(edit, toolbarButtonParams(a));
@@ -338,7 +351,7 @@ public final class InputUi {
                 () -> {
                     rows.removeAllViews();
                     TextView help = new TextView(a);
-                    help.setText(a.getString(com.termux.R.string.feature_input_text_33));
+                    help.setText(a.getString(com.termux.R.string.feature_input_toolbar_editor_help));
                     rows.addView(help);
                     for (int i = 0; i < ids.size(); i++) {
                         final int index = i;
@@ -389,13 +402,13 @@ public final class InputUi {
                     button(
                             a,
                             rows,
-                            a.getString(com.termux.R.string.feature_input_text_34),
+                            a.getString(com.termux.R.string.feature_input_toolbar_add_action),
                             () ->
                                     new MaterialAlertDialogBuilder(a)
                                             .setTitle(
                                                     a.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_35))
+                                                                    .feature_input_toolbar_add_action_title))
                                             .setItems(
                                                     catalog.stream()
                                                             .map(x -> x.title)
@@ -408,11 +421,11 @@ public final class InputUi {
                 };
         render[0].run();
         new MaterialAlertDialogBuilder(a)
-                .setTitle(a.getString(com.termux.R.string.feature_input_text_36))
+                .setTitle(a.getString(com.termux.R.string.feature_input_toolbar_editor_title))
                 .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(
-                        a.getString(com.termux.R.string.feature_input_text_29),
+                        a.getString(com.termux.R.string.feature_input_save),
                         (d, w) -> {
                             InputActions.saveToolbar(a, ids);
                             View toolbar =

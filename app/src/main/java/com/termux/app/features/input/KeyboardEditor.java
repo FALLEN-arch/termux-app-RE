@@ -5,21 +5,19 @@ import android.widget.*;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.app.TermuxActivity;
+import com.termux.app.features.theme.TermuxThemeManager;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.extrakeys.*;
 
 import org.json.*;
-
-import java.io.StringReader;
-import java.util.Properties;
 
 /** Visual matrix editor. A preview uses the exact runtime parser and key view. */
 public final class KeyboardEditor {
     private final TermuxActivity activity;
     private JSONArray matrix;
     private String original;
-    private final java.io.File path =
-            new java.io.File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".termux/termux.properties");
+    /** The termux.properties file the app loads, which is the one edited. */
+    private java.io.File path;
     private String style;
     private LinearLayout rows;
     private ExtraKeysView preview;
@@ -35,22 +33,26 @@ public final class KeyboardEditor {
     private void load() {
         new Thread(
                         () -> {
+                            path = TermuxThemeManager.getTermuxPropertiesFile();
                             try {
                                 original = InputFiles.read(path);
-                                Properties properties = new Properties();
-                                properties.load(new StringReader(original));
-                                matrix =
-                                        new JSONArray(
-                                                properties.getProperty(
-                                                        "extra-keys",
-                                                        "[['ESC','TAB','CTRL','ALT','LEFT','DOWN','UP','RIGHT']]"));
-                                style = properties.getProperty("extra-keys-style", "default");
+                                String[] layout = InputFiles.keyboardLayout(original);
+                                matrix = new JSONArray(layout[0]);
+                                style = layout[1];
                                 activity.runOnUiThread(
                                         () -> {
                                             if (!activity.isFinishing()) show();
                                         });
                             } catch (Exception e) {
-                                activity.runOnUiThread(() -> InputUi.error(activity, e));
+                                activity.runOnUiThread(
+                                        () ->
+                                                InputUi.error(
+                                                        activity,
+                                                        activity.getString(
+                                                                com.termux.R.string
+                                                                        .feature_input_keyboard_load_failed,
+                                                                path.getAbsolutePath()),
+                                                        e));
                             }
                         },
                         "input-keyboard-load")
@@ -99,14 +101,14 @@ public final class KeyboardEditor {
                 });
         content.addView(preview);
         TextView help = new TextView(activity);
-        help.setText(activity.getString(com.termux.R.string.feature_input_text_37));
+        help.setText(activity.getString(com.termux.R.string.feature_input_keyboard_help));
         content.addView(help);
         rows = InputUi.column(activity);
         content.addView(rows);
         InputUi.button(
                 activity,
                 content,
-                activity.getString(com.termux.R.string.feature_input_text_38),
+                activity.getString(com.termux.R.string.feature_input_keyboard_add_row),
                 () -> {
                     matrix.put(new JSONArray());
                     render();
@@ -115,11 +117,11 @@ public final class KeyboardEditor {
         scroll.addView(content);
         androidx.appcompat.app.AlertDialog dialog =
                 new MaterialAlertDialogBuilder(activity)
-                        .setTitle(activity.getString(com.termux.R.string.feature_input_text_39))
+                        .setTitle(activity.getString(com.termux.R.string.feature_input_keyboard_title))
                         .setView(scroll)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(
-                                activity.getString(com.termux.R.string.feature_input_text_40), null)
+                                activity.getString(com.termux.R.string.feature_input_keyboard_save), null)
                         .create();
         dialog.setOnShowListener(v -> dialog.getButton(-1).setOnClickListener(b -> save(dialog)));
         dialog.show();
@@ -144,7 +146,8 @@ public final class KeyboardEditor {
                 final int rowIndex = r;
                 JSONArray row = matrix.getJSONArray(r);
                 TextView label = new TextView(activity);
-                label.setText("Row " + (r + 1));
+                label.setText(
+                        activity.getString(com.termux.R.string.feature_input_keyboard_row, r + 1));
                 rows.addView(label);
                 for (int k = 0; k < row.length(); k++) {
                     final int keyIndex = k;
@@ -165,12 +168,12 @@ public final class KeyboardEditor {
                 InputUi.button(
                         activity,
                         rows,
-                        activity.getString(com.termux.R.string.feature_input_text_41),
+                        activity.getString(com.termux.R.string.feature_input_keyboard_add_key),
                         () -> edit(row, row.length()));
                 InputUi.button(
                         activity,
                         rows,
-                        activity.getString(com.termux.R.string.feature_input_text_42),
+                        activity.getString(com.termux.R.string.feature_input_keyboard_move_row_up),
                         () -> {
                             if (rowIndex > 0) {
                                 Object prev = matrix.opt(rowIndex - 1);
@@ -178,7 +181,12 @@ public final class KeyboardEditor {
                                     matrix.put(rowIndex - 1, row);
                                     matrix.put(rowIndex, prev);
                                 } catch (JSONException e) {
-                                    InputUi.error(activity, e);
+                                    InputUi.error(
+                                            activity,
+                                            activity.getString(
+                                                    com.termux.R.string
+                                                            .feature_input_keyboard_invalid),
+                                            e);
                                 }
                                 render();
                             }
@@ -186,14 +194,17 @@ public final class KeyboardEditor {
                 InputUi.button(
                         activity,
                         rows,
-                        activity.getString(com.termux.R.string.feature_input_text_43),
+                        activity.getString(com.termux.R.string.feature_input_keyboard_remove_row),
                         () -> {
                             matrix.remove(rowIndex);
                             render();
                         });
             }
         } catch (Exception e) {
-            InputUi.error(activity, e);
+            InputUi.error(
+                    activity,
+                    activity.getString(com.termux.R.string.feature_input_keyboard_invalid),
+                    e);
         }
     }
 
@@ -208,8 +219,8 @@ public final class KeyboardEditor {
                         activity,
                         android.R.layout.simple_spinner_dropdown_item,
                         new String[] {
-                            activity.getString(com.termux.R.string.feature_input_text_44),
-                            activity.getString(com.termux.R.string.feature_input_text_45)
+                            activity.getString(com.termux.R.string.feature_input_key_type_key),
+                            activity.getString(com.termux.R.string.feature_input_key_type_macro)
                         }));
         type.setSelection(object.has("macro") ? 1 : 0);
         form.addView(type);
@@ -217,7 +228,7 @@ public final class KeyboardEditor {
                 InputUi.field(
                         activity,
                         form,
-                        activity.getString(com.termux.R.string.feature_input_text_46),
+                        activity.getString(com.termux.R.string.feature_input_key_value_hint),
                         old instanceof String
                                 ? (String) old
                                 : object.optString("key", object.optString("macro")));
@@ -225,13 +236,13 @@ public final class KeyboardEditor {
                 InputUi.field(
                         activity,
                         form,
-                        activity.getString(com.termux.R.string.feature_input_text_47),
+                        activity.getString(com.termux.R.string.feature_input_key_display_hint),
                         object.optString("display"));
         EditText popup =
                 InputUi.field(
                         activity,
                         form,
-                        activity.getString(com.termux.R.string.feature_input_text_48),
+                        activity.getString(com.termux.R.string.feature_input_key_popup_hint),
                         "");
         Spinner popupType = new Spinner(activity);
         popupType.setAdapter(
@@ -239,8 +250,8 @@ public final class KeyboardEditor {
                         activity,
                         android.R.layout.simple_spinner_dropdown_item,
                         new String[] {
-                            activity.getString(com.termux.R.string.feature_input_text_49),
-                            activity.getString(com.termux.R.string.feature_input_text_50)
+                            activity.getString(com.termux.R.string.feature_input_key_popup_type_key),
+                            activity.getString(com.termux.R.string.feature_input_key_popup_type_macro)
                         }));
         form.addView(popupType);
         Object p = object.opt("popup");
@@ -252,7 +263,7 @@ public final class KeyboardEditor {
         InputUi.button(
                 activity,
                 form,
-                activity.getString(com.termux.R.string.feature_input_text_51),
+                activity.getString(com.termux.R.string.feature_input_key_move_left),
                 () -> {
                     if (position[0] > 0 && position[0] < row.length()) {
                         try {
@@ -262,14 +273,18 @@ public final class KeyboardEditor {
                             position[0]--;
                             render();
                         } catch (Exception e) {
-                            InputUi.error(activity, e);
+                            InputUi.error(
+                                    activity,
+                                    activity.getString(
+                                            com.termux.R.string.feature_input_keyboard_invalid),
+                                    e);
                         }
                     }
                 });
         InputUi.button(
                 activity,
                 form,
-                activity.getString(com.termux.R.string.feature_input_text_52),
+                activity.getString(com.termux.R.string.feature_input_key_move_right),
                 () -> {
                     if (position[0] + 1 < row.length()) {
                         try {
@@ -279,7 +294,11 @@ public final class KeyboardEditor {
                             position[0]++;
                             render();
                         } catch (Exception e) {
-                            InputUi.error(activity, e);
+                            InputUi.error(
+                                    activity,
+                                    activity.getString(
+                                            com.termux.R.string.feature_input_keyboard_invalid),
+                                    e);
                         }
                     }
                 });
@@ -287,17 +306,17 @@ public final class KeyboardEditor {
         keyScroll.addView(form);
         androidx.appcompat.app.AlertDialog dialog =
                 new MaterialAlertDialogBuilder(activity)
-                        .setTitle(activity.getString(com.termux.R.string.feature_input_text_53))
+                        .setTitle(activity.getString(com.termux.R.string.feature_input_key_editor_title))
                         .setView(keyScroll)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setNeutralButton(
-                                activity.getString(com.termux.R.string.feature_input_text_54),
+                                activity.getString(com.termux.R.string.feature_input_key_remove),
                                 (d, w) -> {
                                     row.remove(position[0]);
                                     render();
                                 })
                         .setPositiveButton(
-                                activity.getString(com.termux.R.string.feature_input_text_55), null)
+                                activity.getString(com.termux.R.string.feature_input_key_apply), null)
                         .create();
         dialog.setOnShowListener(
                 v ->
@@ -309,7 +328,7 @@ public final class KeyboardEditor {
                                                     value.setError(
                                                             activity.getString(
                                                                     com.termux.R.string
-                                                                            .feature_input_text_56));
+                                                                            .feature_input_key_missing));
                                                     return;
                                                 }
                                                 JSONObject key =
@@ -347,7 +366,13 @@ public final class KeyboardEditor {
                                                 render();
                                                 dialog.dismiss();
                                             } catch (Exception e) {
-                                                value.setError(e.getMessage());
+                                                value.setError(
+                                                        InputUi.withDetails(
+                                                                activity,
+                                                                activity.getString(
+                                                                        com.termux.R.string
+                                                                                .feature_input_key_invalid),
+                                                                e));
                                             }
                                         }));
         dialog.show();
@@ -357,7 +382,10 @@ public final class KeyboardEditor {
         try {
             new ExtraKeysInfo(matrix.toString(), style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (Exception e) {
-            InputUi.error(activity, e);
+            InputUi.error(
+                    activity,
+                    activity.getString(com.termux.R.string.feature_input_keyboard_invalid),
+                    e);
             return;
         }
         final String json = matrix.toString(), selectedStyle = style;
@@ -365,10 +393,20 @@ public final class KeyboardEditor {
         new Thread(
                         () -> {
                             try {
-                                if (!InputFiles.read(path).equals(original))
-                                    throw new java.io.IOException(
-                                            "termux.properties changed while editing. Reopen the"
-                                                + " editor to load the latest file.");
+                                if (!InputFiles.read(path).equals(original)) {
+                                    activity.runOnUiThread(
+                                            () -> {
+                                                dialog.getButton(-1).setEnabled(true);
+                                                InputUi.error(
+                                                        activity,
+                                                        activity.getString(
+                                                                com.termux.R.string
+                                                                        .feature_input_keyboard_file_changed,
+                                                                path.getAbsolutePath()),
+                                                        null);
+                                            });
+                                    return;
+                                }
                                 InputFiles.replace(
                                         path,
                                         InputFiles.keyboardProperties(
@@ -391,14 +429,21 @@ public final class KeyboardEditor {
                                             activity.showToast(
                                                     activity.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_57),
+                                                                    .feature_input_keyboard_saved,
+                                                            path.getAbsolutePath()),
                                                     true);
                                         });
                             } catch (Exception e) {
                                 activity.runOnUiThread(
                                         () -> {
                                             dialog.getButton(-1).setEnabled(true);
-                                            InputUi.error(activity, e);
+                                            InputUi.error(
+                                                    activity,
+                                                    activity.getString(
+                                                            com.termux.R.string
+                                                                    .feature_input_keyboard_save_failed,
+                                                            path.getAbsolutePath()),
+                                                    e);
                                         });
                             }
                         },

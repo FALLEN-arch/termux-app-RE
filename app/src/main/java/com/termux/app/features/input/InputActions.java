@@ -52,41 +52,41 @@ public final class InputActions {
         list.add(
                 new Action(
                         "session.new",
-                        a.getString(com.termux.R.string.feature_input_text_1),
+                        a.getString(com.termux.R.string.feature_input_action_new_session),
                         () -> a.getTermuxTerminalSessionClient().addNewSession(false, null)));
         list.add(
                 new Action(
                         "session.rename",
-                        a.getString(com.termux.R.string.feature_input_text_2),
+                        a.getString(com.termux.R.string.feature_input_action_rename_session),
                         () ->
                                 a.getTermuxTerminalSessionClient()
                                         .renameSession(a.getCurrentSession())));
         list.add(
                 new Action(
                         "session.next",
-                        a.getString(com.termux.R.string.feature_input_text_3),
+                        a.getString(com.termux.R.string.feature_input_action_next_session),
                         () -> a.getTermuxTerminalSessionClient().switchToSession(true)));
         list.add(
                 new Action(
                         "session.previous",
-                        a.getString(com.termux.R.string.feature_input_text_4),
+                        a.getString(com.termux.R.string.feature_input_action_previous_session),
                         () -> a.getTermuxTerminalSessionClient().switchToSession(false)));
         list.add(
                 new Action(
                         "session.kill",
-                        a.getString(com.termux.R.string.feature_input_text_5),
+                        a.getString(com.termux.R.string.feature_input_action_kill_session),
                         () ->
                                 new MaterialAlertDialogBuilder(a)
                                         .setTitle(
                                                 a.getString(
-                                                        com.termux.R.string.feature_input_text_6))
+                                                        com.termux.R.string.feature_input_kill_session_title))
                                         .setMessage(
                                                 a.getString(
-                                                        com.termux.R.string.feature_input_text_7))
+                                                        com.termux.R.string.feature_input_kill_session_message))
                                         .setNegativeButton(android.R.string.cancel, null)
                                         .setPositiveButton(
                                                 a.getString(
-                                                        com.termux.R.string.feature_input_text_8),
+                                                        com.termux.R.string.feature_input_kill_session_confirm),
                                                 (d, w) -> {
                                                     if (a.getCurrentSession() != null)
                                                         a.getCurrentSession().finishIfRunning();
@@ -95,7 +95,7 @@ public final class InputActions {
         list.add(
                 new Action(
                         "terminal.reset",
-                        a.getString(com.termux.R.string.feature_input_text_9),
+                        a.getString(com.termux.R.string.feature_input_action_reset_terminal),
                         () -> {
                             if (a.getCurrentSession() != null) {
                                 a.getCurrentSession().reset();
@@ -105,22 +105,22 @@ public final class InputActions {
         list.add(
                 new Action(
                         "keyboard.toggle",
-                        a.getString(com.termux.R.string.feature_input_text_10),
+                        a.getString(com.termux.R.string.feature_input_action_toggle_keyboard),
                         () -> a.getTermuxTerminalViewClient().onToggleSoftKeyboardRequest()));
         list.add(
                 new Action(
                         "toolbar.toggle",
-                        a.getString(com.termux.R.string.feature_input_text_11),
+                        a.getString(com.termux.R.string.feature_input_action_toggle_extra_keys),
                         a::toggleTerminalToolbar));
         list.add(
                 new Action(
                         "terminal.paste",
-                        a.getString(com.termux.R.string.feature_input_text_12),
+                        a.getString(com.termux.R.string.feature_input_action_paste),
                         () -> a.getTermuxTerminalViewClient().doPaste()));
         list.add(
                 new Action(
                         "settings",
-                        a.getString(com.termux.R.string.feature_input_text_13),
+                        a.getString(com.termux.R.string.feature_input_action_open_settings),
                         () -> a.startActivity(new Intent(a, SettingsActivity.class))));
         for (java.util.Map.Entry<String, Integer> shortcut :
                 com.termux.shared.termux.settings.properties.TermuxPropertyConstants
@@ -130,21 +130,26 @@ public final class InputActions {
                     (Integer) a.getProperties().getInternalPropertyValue(shortcut.getKey(), true);
             if (codePoint == null) continue;
             Runnable run;
+            int title;
             switch (shortcut.getValue()) {
                 case 1:
                     run = () -> a.getTermuxTerminalSessionClient().addNewSession(false, null);
+                    title = com.termux.R.string.feature_input_shortcut_new_session;
                     break;
                 case 2:
                     run = () -> a.getTermuxTerminalSessionClient().switchToSession(true);
+                    title = com.termux.R.string.feature_input_shortcut_next_session;
                     break;
                 case 3:
                     run = () -> a.getTermuxTerminalSessionClient().switchToSession(false);
+                    title = com.termux.R.string.feature_input_shortcut_previous_session;
                     break;
                 case 4:
                     run =
                             () ->
                                     a.getTermuxTerminalSessionClient()
                                             .renameSession(a.getCurrentSession());
+                    title = com.termux.R.string.feature_input_shortcut_rename_session;
                     break;
                 default:
                     continue;
@@ -152,9 +157,10 @@ public final class InputActions {
             list.add(
                     new Action(
                             "shortcut." + shortcut.getKey(),
-                            shortcut.getKey().replace("shortcut.", "")
-                                    + " · Ctrl+"
-                                    + new String(Character.toChars(codePoint)),
+                            a.getString(
+                                    com.termux.R.string.feature_input_action_shortcut,
+                                    a.getString(title),
+                                    new String(Character.toChars(codePoint))),
                             run));
         }
         for (TermuxFeature f : FeatureRegistry.getFeatures())
@@ -209,24 +215,28 @@ public final class InputActions {
 
     static void commandOptions(TermuxActivity a, String command) {
         new MaterialAlertDialogBuilder(a)
-                .setTitle(a.getString(com.termux.R.string.feature_input_text_14))
+                .setTitle(a.getString(com.termux.R.string.feature_input_use_command_title))
                 .setMessage(command)
                 .setNegativeButton(
-                        a.getString(com.termux.R.string.feature_input_text_15),
-                        (d, w) -> send(a, command))
+                        a.getString(com.termux.R.string.feature_input_use_command_insert),
+                        (d, w) -> send(a, command, false))
                 .setPositiveButton(
-                        a.getString(com.termux.R.string.feature_input_text_16),
-                        (d, w) -> send(a, command + "\r"))
+                        a.getString(com.termux.R.string.feature_input_use_command_run),
+                        (d, w) -> send(a, command, true))
                 .setNeutralButton(
-                        a.getString(com.termux.R.string.feature_input_text_17),
+                        a.getString(com.termux.R.string.feature_input_use_command_new_session),
                         (d, w) ->
                                 TermuxSessionLauncher.runInNewSession(a, null, command, true, null))
                 .show();
     }
 
-    static void send(TermuxActivity a, String text) {
-        if (!TermuxSessionLauncher.sendTextToCurrentSession(a, text))
-            a.showToast(a.getString(com.termux.R.string.feature_input_text_18), false);
+    /**
+     * Paste {@code text} into the current session, and with {@code run} press enter. Pasting keeps
+     * a multi-line command from running its lines when it is only inserted.
+     */
+    static void send(TermuxActivity a, String text, boolean run) {
+        if (!TermuxSessionLauncher.pasteTextToCurrentSession(a, text, run))
+            a.showToast(a.getString(com.termux.R.string.feature_input_no_running_session), false);
     }
 
     static List<String> toolbar(Context a) {
