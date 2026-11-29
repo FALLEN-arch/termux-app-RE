@@ -47,6 +47,8 @@ public class SystemMonitorActivity extends AppCompatActivity {
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private ExecutorService mExecutor;
+    /** The storage walk can take long, so it has its own thread and does not hold up the samples. */
+    private ExecutorService mStorageExecutor;
     private SystemSampler mSampler;
     private final AtomicBoolean mSampling = new AtomicBoolean(false);
     private final AtomicBoolean mScanningStorage = new AtomicBoolean(false);
@@ -106,6 +108,7 @@ public class SystemMonitorActivity extends AppCompatActivity {
         mProcessesTitle = findViewById(R.id.feature_system_processes_title);
 
         mExecutor = Executors.newSingleThreadExecutor();
+        mStorageExecutor = Executors.newSingleThreadExecutor();
         mSampler = new SystemSampler(this);
     }
 
@@ -128,6 +131,8 @@ public class SystemMonitorActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         mExecutor.shutdownNow();
+        // Interrupts a running storage walk, which then stops.
+        mStorageExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -160,10 +165,13 @@ public class SystemMonitorActivity extends AppCompatActivity {
         if (now - mLastStorageScan >= STORAGE_REFRESH_INTERVAL_MILLIS && mScanningStorage.compareAndSet(false, true)) {
             mLastStorageScan = now;
             final Context context = getApplicationContext();
-            mExecutor.execute(() -> {
+            mStorageExecutor.execute(() -> {
                 StorageSampler.Snapshot snapshot = null;
                 try {
                     snapshot = StorageSampler.sample(context);
+                } catch (InterruptedException e) {
+                    // The monitor was closed.
+                    return;
                 } catch (Exception e) {
                     Logger.logStackTraceWithMessage(LOG_TAG, "Failed to sample the storage", e);
                 }
