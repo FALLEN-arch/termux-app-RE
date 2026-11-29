@@ -184,7 +184,7 @@ final class FloatingTerminalWindow implements FloatingSessionClient.Listener, Fl
         updateTitle();
         // The view size is only known after it has been laid out, which sets the emulator size.
         mTerminalView.post(() -> {
-            mTerminalView.updateSize();
+            syncSessionSize();
             updateBackgroundColor();
         });
     }
@@ -213,6 +213,7 @@ final class FloatingTerminalWindow implements FloatingSessionClient.Listener, Fl
         mRoot.setVisibility(View.GONE);
         mBubble.setVisibility(View.VISIBLE);
         mWindowManager.updateViewLayout(mRoot, mWindowParams);
+        syncSessionSize();
     }
 
     void restore() {
@@ -221,7 +222,28 @@ final class FloatingTerminalWindow implements FloatingSessionClient.Listener, Fl
         mBubble.setVisibility(View.GONE);
         mRoot.setVisibility(View.VISIBLE);
         clampToScreen();
-        mTerminalView.post(mTerminalView::updateSize);
+        mTerminalView.post(this::syncSessionSize);
+    }
+
+    /**
+     * Let the view that should set the size of the session apply its size: this window, or the
+     * full screen terminal of the activity when it shows the same session, see
+     * {@link SharedSessionSize}. Does nothing if the size is already right.
+     */
+    void syncSessionSize() {
+        if (mDestroyed || mSession == null) return;
+        TerminalView activityView = FloatingTerminalService.getVisibleActivityTerminalView();
+        boolean activityShowsSession = activityView != null && activityView.getCurrentSession() == mSession;
+        switch (SharedSessionSize.owner(true, mMinimized, mFocusable, activityShowsSession)) {
+            case FLOATING:
+                mTerminalView.updateSize();
+                break;
+            case ACTIVITY:
+                activityView.updateSize();
+                break;
+            default:
+                break;
+        }
     }
 
     /** Keep the window on the screen, for example after the screen was rotated. */
@@ -301,6 +323,8 @@ final class FloatingTerminalWindow implements FloatingSessionClient.Listener, Fl
         }
         mWindowManager.updateViewLayout(mRoot, mWindowParams);
         mRoot.findViewById(R.id.feature_system_floating_keyboard).setAlpha(focusable ? 1f : 0.6f);
+        // Typing here makes this window set the size of a session the activity shows too.
+        syncSessionSize();
     }
 
 
@@ -331,6 +355,9 @@ final class FloatingTerminalWindow implements FloatingSessionClient.Listener, Fl
     @Override
     public void onTextChanged() {
         if (!mDestroyed && !mMinimized) {
+            // A view resizes the session whenever its own size changes, like the activity when
+            // its keyboard opens, or when it switched to another session, so check who sets it.
+            syncSessionSize();
             mTerminalView.onScreenUpdated();
             // The colors are reset without a callback when the theme is reloaded.
             updateBackgroundColor();
