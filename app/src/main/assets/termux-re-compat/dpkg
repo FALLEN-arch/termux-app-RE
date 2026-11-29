@@ -1,6 +1,7 @@
 #!/data/data/com.termux.re/files/usr/bin/bash
 # apt's verified downloads remain untouched. Only private, extracted copies change.
 set -euo pipefail
+shopt -s nullglob dotglob
 export LC_ALL=C
 P=/data/data/com.termux.re/files/usr
 export PATH="$P/bin"
@@ -12,50 +13,102 @@ trap '[[ -z "$work" ]] || rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 unpack=false
+recursive=false
 for arg in "$@"; do
-    case "$arg" in --unpack|--install|-i) unpack=true;; esac
+    case "$arg" in
+        --unpack|--install|-i) unpack=true;;
+        --recursive|-R) recursive=true;;
+    esac
 done
 args=()
+# Adds the archive to the dpkg arguments, as a rewritten copy if it installs into the official prefix.
+add_archive() {
+    local deb=$1 listing name dir file target
+    # Inspect archive member paths, not documentation strings in our packages.
+    listing=$("$P/bin/dpkg-deb" --fsys-tarfile "$deb" | tar -tf -)
+    if ! grep -q '^\(\./\)\?data/data/com\.termux/files\(/\|$\)' <<< "$listing"; then
+        args+=("$deb")
+        return
+    fi
+    name=$("$P/bin/dpkg-deb" -f "$deb" Package)
+    case "$name" in termux-*|apt|dpkg|command-not-found)
+        echo "Official compatibility: refusing app-specific package $name" >&2; exit 1;;
+    esac
+    [[ -n "$work" ]] || work=$(mktemp -d "$P/tmp/termux-re-compat.XXXXXXXX")
+    dir="$work/${#args[@]}"
+    "$P/bin/dpkg-deb" -R "$deb" "$dir"
+    mkdir -p "$dir/data/data/com.termux.re"
+    mv "$dir/data/data/com.termux/files" "$dir/data/data/com.termux.re/files"
+    rmdir "$dir/data/data/com.termux"
+    while IFS= read -r -d '' file; do
+        # GNU sed, C locale: fixed byte widths preserve ELF offsets and NULs.
+        if grep -aFq "$old" "$file"; then
+            sed -i "s|/data/data/com\\.termux/files|$alias|g" "$file"
+        fi
+    done < <(find "$dir" -type f -print0)
+    while IFS= read -r -d '' file; do
+        target=$(readlink "$file")
+        if [[ "$target" == *"$old"* ]]; then
+            ln -sfn -- "${target//"$old"/"$alias"}" "$file"
+        fi
+    done < <(find "$dir" -type l -print0)
+    # dpkg metadata must name actual archive members, not the runtime alias.
+    if [[ -f "$dir/DEBIAN/conffiles" ]]; then
+        sed -i "s|/data/data/com\\.termux\\.re//f|$real|g" "$dir/DEBIAN/conffiles"
+    fi
+    # dpkg matches file triggers against installed paths and does not collapse "//", so the path
+    # argument of interest and activate lines must name the real prefix as well.
+    if [[ -f "$dir/DEBIAN/triggers" ]]; then
+        sed -i -E "s#^([[:space:]]*(interest|activate)(-await|-noawait)?[[:space:]]+)/data/data/com\\.termux\\.re//f(/|[[:space:]]|\$)#\\1$real\\4#" "$dir/DEBIAN/triggers"
+    fi
+    if [[ -f "$dir/DEBIAN/md5sums" ]]; then
+        (cd "$dir"; find data -type f -exec md5sum {} +) > "$dir/DEBIAN/md5sums"
+    fi
+    # --nocheck: rebuilding must not be stricter than installing the original archive, which
+    # dpkg accepts even when, for example, a listed conffile is missing from it.
+    "$P/bin/dpkg-deb" --nocheck -b -Znone "$dir" "$dir.deb" >&2
+    # Only the rebuilt archive is needed from here on; keep the peak temporary space to one tree.
+    rm -rf -- "$dir"
+    args+=("$dir.deb")
+}
+# Like dpkg --recursive: a sorted walk that follows symbolic links, as the links apt makes point to
+# the downloaded archives, and takes every regular file named *.deb.
+add_directory() {
+    local entry
+    for entry in "$1"/*; do
+        if [[ -d "$entry" ]]; then
+            add_directory "$entry"
+        elif [[ -f "$entry" && "$entry" == *.deb ]]; then
+            add_archive "$entry"
+        fi
+    done
+}
+value=false
 for arg in "$@"; do
-    if $unpack && [[ "$arg" == *.deb && -f "$arg" ]]; then
-        # Inspect archive member paths, not documentation strings in our packages.
-        listing=$("$P/bin/dpkg-deb" --fsys-tarfile "$arg" | tar -tf -)
-        if grep -q '^\(\./\)\?data/data/com\.termux/files\(/\|$\)' <<< "$listing"; then
-            name=$("$P/bin/dpkg-deb" -f "$arg" Package)
-            case "$name" in termux-*|apt|dpkg|command-not-found)
-                echo "Official compatibility: refusing app-specific package $name" >&2; exit 1;;
-            esac
-            [[ -n "$work" ]] || work=$(mktemp -d "$P/tmp/termux-re-compat.XXXXXXXX")
-            dir="$work/${#args[@]}"
-            "$P/bin/dpkg-deb" -R "$arg" "$dir"
-            mkdir -p "$dir/data/data/com.termux.re"
-            mv "$dir/data/data/com.termux/files" "$dir/data/data/com.termux.re/files"
-            rmdir "$dir/data/data/com.termux"
-            while IFS= read -r -d '' file; do
-                # GNU sed, C locale: fixed byte widths preserve ELF offsets and NULs.
-                if grep -aFq "$old" "$file"; then
-                    sed -i "s|/data/data/com\\.termux/files|$alias|g" "$file"
-                fi
-            done < <(find "$dir" -type f -print0)
-            while IFS= read -r -d '' file; do
-                target=$(readlink "$file")
-                if [[ "$target" == *"$old"* ]]; then
-                    ln -sfn -- "${target//"$old"/"$alias"}" "$file"
-                fi
-            done < <(find "$dir" -type l -print0)
-            # dpkg metadata must name actual archive members, not the runtime alias.
-            if [[ -f "$dir/DEBIAN/conffiles" ]]; then
-                sed -i "s|/data/data/com\\.termux\\.re//f|$real|g" "$dir/DEBIAN/conffiles"
-            fi
-            if [[ -f "$dir/DEBIAN/md5sums" ]]; then
-                (cd "$dir"; find data -type f -exec md5sum {} +) > "$dir/DEBIAN/md5sums"
-            fi
-            # --nocheck: rebuilding must not be stricter than installing the original archive, which
-            # dpkg accepts even when, for example, a listed conffile is missing from it.
-            "$P/bin/dpkg-deb" --nocheck -b -Znone "$dir" "$dir.deb" >&2
-            args+=("$dir.deb")
+    if $value; then
+        # The value of the previous option, like the descriptor number after --status-fd.
+        value=false
+        args+=("$arg")
+        continue
+    fi
+    case "$arg" in
+        --status-fd|--command-fd|--status-logger|--log|--admindir|--instdir|--root|--abort-after|\
+        --pre-invoke|--post-invoke|--path-exclude|--path-include|--ignore-depends|--verify-format)
+            value=true; args+=("$arg"); continue;;
+    esac
+    if $unpack && $recursive; then
+        # apt hands dpkg a directory of links for larger installs (Dpkg::Install::Recursive). Each
+        # archive must go through the rewrite, so dpkg gets the archives themselves; a directory
+        # that is left over then fails as an archive instead of being installed unchanged.
+        case "$arg" in --recursive|-R) continue;; esac
+        if [[ "$arg" != -* && -d "$arg" ]]; then
+            add_directory "$arg"
             continue
         fi
+    fi
+    if $unpack && [[ "$arg" == *.deb && -f "$arg" ]]; then
+        add_archive "$arg"
+        continue
     fi
     args+=("$arg")
 done

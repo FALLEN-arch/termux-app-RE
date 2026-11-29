@@ -32,7 +32,12 @@ an app asset update. Repository signatures were successfully verified on device.
 
 Apt verifies downloads normally, then invokes
 `$PREFIX/libexec/termux-re-compat/dpkg` using `Dir::Bin::dpkg`. The wrapper only
-handles `.deb` arguments in `--unpack`, `--install`, and `-i` operations. It
+handles `.deb` arguments in `--unpack`, `--install`, and `-i` operations. The same
+configuration sets `Dpkg::Install::Recursive "false"` and
+`Dpkg::Install::Recursive::Force "true"`, so apt names each archive instead of
+passing dpkg a directory of links with `--recursive` for larger installs. If dpkg
+is given `--recursive` (or `-R`) anyway, the wrapper expands each directory into
+its `*.deb` files, in dpkg's sorted order, and passes those instead. It
 recognizes upstream archives by their `data/data/com.termux/files` members.
 Archives built for our prefix pass through untouched. Direct calls to the real
 `dpkg` do not use the layer; use apt/pkg to install upstream packages.
@@ -42,14 +47,18 @@ copy. The file tree moves to `data/data/com.termux.re/files`. Regular-file bytes
 and symlink targets replace `/data/data/com.termux/files` with
 `/data/data/com.termux.re//f`, both 27 bytes. The app data symlink `f -> files`
 makes that runtime path valid. GNU sed in the C locale preserves NULs, invalid
-UTF-8 and ELF offsets. Conffile metadata instead names the actual archive paths;
-md5sums are regenerated. The archive is rebuilt without compression for speed.
-The real dpkg installs it, and temporary copies are removed even on failure.
+UTF-8 and ELF offsets. Conffile metadata and the path arguments of file
+triggers (`interest*` and `activate*` lines in `DEBIAN/triggers`) instead name
+the actual paths, because dpkg compares them with installed paths and does not
+collapse `//`; md5sums are regenerated. The archive is rebuilt without
+compression for speed, and its extracted copy is removed right away. The real
+dpkg installs the rebuilt archives, and they are removed even on failure.
 Cached downloads remain unchanged. Dpkg's file list owns the real paths, so
 normal uninstall works.
 
-Allow substantial free disk space: downloaded archive, extraction, uncompressed
-rebuilt archive and installed files coexist during an install. Codex alone uses
+Allow substantial free disk space: downloaded archives, the uncompressed rebuilt
+archives, installed files and the extracted copy of one package coexist during
+an install. Codex alone uses
 hundreds of MB. Large binaries may take time to rewrite. Android sed can print
 `failed to set default file creation context ... Permission denied`; this was a
 warning on the tested device and installation succeeded.
@@ -105,8 +114,11 @@ managed or removed by this feature.
 Host unit tests cover partial installation detection and actual archive rewriting
 (binary bytes, symlinks, conffiles, md5sums, cache integrity, own archive handling
 and temporary cleanup after success/failure, protected-package refusal and
-dpkg exit-status propagation). The wrapper fixture test requires bash, dpkg-deb and GNU
-tools on the build host.
+dpkg exit-status propagation, file trigger paths, apt's `--recursive` directory
+of links, and removal of each extracted copy before dpkg runs). A second fixture
+runs `termux-re-official on|off|status` in a relocated prefix and checks the apt
+configuration it writes. The fixture tests require bash, dpkg-deb and GNU tools
+on the build host.
 
 Pixel 6 (`24011FDF6009HJ`) results:
 

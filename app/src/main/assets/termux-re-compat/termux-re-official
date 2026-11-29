@@ -35,7 +35,13 @@ Pin: origin packages.termux.dev
 Pin-Priority: 500
 PINS
     mv "$pins.tmp" "$pins"
-    printf 'Dir::Bin::dpkg "%s/libexec/termux-re-compat/dpkg";\n' "$P" > "$conf.tmp"
+    # The wrapper must be given each archive. For larger installs apt otherwise passes dpkg a
+    # directory of links (--recursive); without Force, apt turns that on for any dpkg >= 1.18.5.
+    {
+        printf 'Dir::Bin::dpkg "%s/libexec/termux-re-compat/dpkg";\n' "$P"
+        printf 'Dpkg::Install::Recursive "false";\n'
+        printf 'Dpkg::Install::Recursive::Force "true";\n'
+    } > "$conf.tmp"
     mv "$conf.tmp" "$conf"
     printf 'deb [signed-by=%s] https://packages.termux.dev/apt/termux-main stable main\n' "$key" > "$source.tmp"
     mv "$source.tmp" "$source"
