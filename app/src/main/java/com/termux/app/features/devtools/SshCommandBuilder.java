@@ -58,14 +58,34 @@ public final class SshCommandBuilder {
      * file at runtime.
      */
     public static String buildCopyIdCommand(SshConnection connection, String publicKeyPath) {
-        String sshArgs = buildSshArgsOnly(connection);
         String remote = "'mkdir -p ~/.ssh && chmod 700 ~/.ssh"
             + " && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'";
         // command -v keeps this working whether or not ssh-copy-id is installed.
         return "if command -v ssh-copy-id >/dev/null 2>&1; then ssh-copy-id"
-            + sshArgs + " -i " + quote(publicKeyPath) + " -- " + quote(target(connection))
-            + "; else ssh" + sshArgs + " -- " + quote(target(connection)) + " " + remote
+            + buildCopyIdArgs(connection) + " -i " + quote(publicKeyPath) + " -- " + quote(target(connection))
+            + "; else ssh" + buildSshArgsOnly(connection) + " -- " + quote(target(connection)) + " " + remote
             + " < " + quote(publicKeyPath) + "; fi";
+    }
+
+    /**
+     * The options of a connection for {@code ssh-copy-id}, which only takes {@code -p}, {@code -o}
+     * and {@code -F} for ssh: it aborts on a second {@code -i}, which is the key to install, and
+     * on {@code -J}. So the identity file and the jump host are passed as {@code -o} options.
+     */
+    private static String buildCopyIdArgs(SshConnection connection) {
+        StringBuilder out = new StringBuilder();
+        if (connection.port > 0 && connection.port != 22) {
+            out.append(" -p ").append(connection.port);
+        }
+        if (!connection.identityFile.isEmpty()) {
+            out.append(" -o ").append(quote("IdentityFile=" + connection.identityFile));
+        }
+        if (!connection.jumpHost.isEmpty()) {
+            out.append(" -o ").append(quote("ProxyJump=" + connection.jumpHost));
+        }
+        String extra = buildExtraArgs(connection.extraOptions);
+        if (!extra.isEmpty()) out.append(' ').append(extra);
+        return out.toString();
     }
 
     private static String buildSshArgsOnly(SshConnection connection) {

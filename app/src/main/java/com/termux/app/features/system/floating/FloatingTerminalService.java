@@ -24,6 +24,9 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
+import com.termux.view.TerminalView;
+
+import java.lang.ref.WeakReference;
 
 /**
  * Shows a terminal session in a {@link FloatingTerminalWindow} over other apps. It is a foreground
@@ -49,6 +52,11 @@ public final class FloatingTerminalService extends Service implements ServiceCon
     private static final String LOG_TAG = "FloatingTerminalService";
 
     private static volatile boolean sRunning;
+
+    /** The running service, to tell its window when the activity is shown or hidden. */
+    @Nullable private static WeakReference<FloatingTerminalService> sService;
+    /** The terminal view of {@link com.termux.app.TermuxActivity} while the activity is visible. */
+    @Nullable private static WeakReference<TerminalView> sActivityTerminalView;
 
     @Nullable private TermuxService mTermuxService;
     private boolean mBound;
@@ -79,6 +87,37 @@ public final class FloatingTerminalService extends Service implements ServiceCon
         if (sRunning) context.startService(new Intent(context, FloatingTerminalService.class).setAction(ACTION_CLOSE));
     }
 
+    /**
+     * Called by {@link com.termux.app.TermuxActivity} when it is shown or hidden. A session that
+     * the floating terminal resized while the activity was away gets the size of the full screen
+     * terminal again, and a session shown in both gets the size of the one in use, see
+     * {@link SharedSessionSize}.
+     */
+    public static void onActivityTerminalVisibilityChanged(@NonNull TerminalView view, boolean visible) {
+        if (visible) {
+            sActivityTerminalView = new WeakReference<>(view);
+        } else if (getVisibleActivityTerminalView() == view) {
+            // Only if it is still this view: a new activity can be shown before the old one is hidden.
+            sActivityTerminalView = null;
+        }
+
+        FloatingTerminalService service = sService != null ? sService.get() : null;
+        FloatingTerminalWindow window = service != null ? service.mWindow : null;
+        TerminalSession floatingSession = service != null ? service.mSession : null;
+        if (window != null && floatingSession != null && floatingSession == view.getCurrentSession()) {
+            window.syncSessionSize();
+        } else if (visible) {
+            // The view keeps its size, so nothing else makes it apply it to its session again.
+            view.updateSize();
+        }
+    }
+
+    /** The terminal view of the activity if the activity is visible, or {@code null}. */
+    @Nullable
+    static TerminalView getVisibleActivityTerminalView() {
+        return sActivityTerminalView != null ? sActivityTerminalView.get() : null;
+    }
+
     private static void startService(@NonNull Context context, @NonNull Intent intent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent);
         else context.startService(intent);
@@ -90,6 +129,7 @@ public final class FloatingTerminalService extends Service implements ServiceCon
     public void onCreate() {
         super.onCreate();
         sRunning = true;
+        sService = new WeakReference<>(this);
         // A service started with startForegroundService() must call startForeground() soon.
         NotificationUtils.setupNotificationChannel(this, NOTIFICATION_CHANNEL_ID,
             getString(R.string.feature_system_floating_channel), NotificationManager.IMPORTANCE_LOW);
@@ -145,6 +185,7 @@ public final class FloatingTerminalService extends Service implements ServiceCon
     @Override
     public void onDestroy() {
         sRunning = false;
+        sService = null;
         detachSession();
         if (mWindow != null) {
             mWindow.destroy();
@@ -218,10 +259,16 @@ public final class FloatingTerminalService extends Service implements ServiceCon
     }
 
     private void detachSession() {
-        if (mTermuxService != null && mSession != null)
-            mTermuxService.setSessionClientWrapper(mSession, null);
+        TerminalSession session = mSession;
+        if (mTermuxService != null && session != null)
+            mTermuxService.setSessionClientWrapper(session, null);
         mSession = null;
         mSessionClient = null;
+        // The floating view resized the session, and the full screen terminal only applies its
+        // size again when its own size changes, so it would stay at the size of the window.
+        TerminalView activityView = getVisibleActivityTerminalView();
+        if (session != null && activityView != null && activityView.getCurrentSession() == session)
+            activityView.updateSize();
     }
 
 

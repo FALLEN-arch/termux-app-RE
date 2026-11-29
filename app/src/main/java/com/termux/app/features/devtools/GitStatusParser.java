@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Parses {@code git status --porcelain=v2 -b} output.
+ * Parses {@code git status --porcelain=v2 -b -z} output, see {@link GitCommands#status(String)}.
+ * With {@code -z} the records end with NUL and paths are not quoted, so names with spaces,
+ * newlines or non-ASCII characters come through as they are.
  *
  * <p>Pure Java, no Android dependencies, so it is unit tested on the JVM.
  */
@@ -14,27 +16,34 @@ public final class GitStatusParser {
 
     /** One changed path. */
     public static final class Entry {
-        /** Raw two-letter status: X (index) + Y (worktree), e.g. {@code "M "}, {@code " M"}, {@code "??"}. */
+        /** Raw two-letter status: X (index) + Y (worktree), e.g. {@code "M."}, {@code ".M"}, {@code "??"}, {@code "UU"}. */
         public final String xy;
         /** Path, relative to the repository root. */
         public final String path;
         /** Original path for renames/copies, or {@code null}. */
         public final String origPath;
+        /** Whether the path has a merge conflict that still has to be resolved. */
+        public final boolean conflict;
 
         Entry(String xy, String path, String origPath) {
+            this(xy, path, origPath, false);
+        }
+
+        Entry(String xy, String path, String origPath, boolean conflict) {
             this.xy = xy;
             this.path = path;
             this.origPath = origPath;
+            this.conflict = conflict;
         }
 
-        /** Whether the index (staged) side differs from HEAD. */
+        /** Whether the index (staged) side differs from HEAD. Never true for a conflict. */
         public boolean isStaged() {
-            return !xy.isEmpty() && xy.charAt(0) != '.' && xy.charAt(0) != ' ' && xy.charAt(0) != '?' && xy.charAt(0) != '!';
+            return !conflict && !xy.isEmpty() && xy.charAt(0) != '.' && xy.charAt(0) != ' ' && xy.charAt(0) != '?' && xy.charAt(0) != '!';
         }
 
-        /** Whether the worktree (unstaged) side differs from the index. */
+        /** Whether the worktree (unstaged) side differs from the index. Never true for a conflict. */
         public boolean isUnstaged() {
-            if (xy.length() < 2) return false;
+            if (conflict || xy.length() < 2) return false;
             char worktree = xy.charAt(1);
             return worktree != '.' && worktree != ' ' && worktree != '?' && worktree != '!';
         }
@@ -72,7 +81,7 @@ public final class GitStatusParser {
         private List<Entry> filter(boolean wantStaged) {
             List<Entry> out = new ArrayList<>();
             for (Entry e : entries) {
-                if (e.isUntracked()) continue;
+                if (e.isUntracked() || e.conflict) continue;
                 if (wantStaged ? e.isStaged() : e.isUnstaged()) out.add(e);
             }
             return out;
@@ -82,6 +91,15 @@ public final class GitStatusParser {
             List<Entry> out = new ArrayList<>();
             for (Entry e : entries) {
                 if (e.isUntracked()) out.add(e);
+            }
+            return out;
+        }
+
+        /** Paths with an unresolved merge conflict. */
+        public List<Entry> conflicted() {
+            List<Entry> out = new ArrayList<>();
+            for (Entry e : entries) {
+                if (e.conflict) out.add(e);
             }
             return out;
         }
@@ -96,39 +114,44 @@ public final class GitStatusParser {
         }
     }
 
-    /** Parse porcelain v2 output. Never throws: malformed lines are skipped. */
+    /** Parse porcelain v2 {@code -z} output. Never throws: malformed records are skipped. */
     public static Status parse(String output) {
         Status status = new Status();
         if (output == null || output.isEmpty()) return status;
-        for (String rawLine : output.split("\n", -1)) {
-            String line = stripCarriageReturn(rawLine);
-            if (line.startsWith("# branch.oid ")) {
-                status.branchOid = line.substring("# branch.oid ".length()).trim();
-            } else if (line.startsWith("# branch.head ")) {
-                status.branchHead = line.substring("# branch.head ".length()).trim();
-            } else if (line.startsWith("# branch.upstream ")) {
-                status.upstream = line.substring("# branch.upstream ".length()).trim();
-            } else if (line.startsWith("# branch.ab ")) {
-                int[] ab = parseAheadBehind(line.substring("# branch.ab ".length()).trim());
+        String[] records = output.split("\0", -1);
+        for (int i = 0; i < records.length; i++) {
+            String record = records[i];
+            if (record.startsWith("# branch.oid ")) {
+                status.branchOid = record.substring("# branch.oid ".length()).trim();
+            } else if (record.startsWith("# branch.head ")) {
+                status.branchHead = record.substring("# branch.head ".length()).trim();
+            } else if (record.startsWith("# branch.upstream ")) {
+                status.upstream = record.substring("# branch.upstream ".length()).trim();
+            } else if (record.startsWith("# branch.ab ")) {
+                int[] ab = parseAheadBehind(record.substring("# branch.ab ".length()).trim());
                 status.ahead = ab[0];
                 status.behind = ab[1];
-            } else if (line.startsWith("1 ")) {
-                // 1 XY subm <mH> <mI> <mW> <hH> <hI> <path>
-                String[] fields = line.split(" ", 9);
-                if (fields.length == 9 && fields[1].length() == 2) {
-                    status.entries.add(new Entry(fields[1], unquotePath(fields[8]), null));
+            } else if (record.startsWith("1 ")) {
+                // 1 XY sub mH mI mW hH hI path
+                String[] fields = record.split(" ", 9);
+                if (fields.length == 9 && fields[1].length() == 2 && !fields[8].isEmpty()) {
+                    status.entries.add(new Entry(fields[1], fields[8], null));
                 }
-            } else if (line.startsWith("2 ")) {
-                // 2 XY subm <mH> <mI> <mW> <hH> <hI> <X><score> <path><TAB><origPath>
-                String[] fields = line.split(" ", 10);
-                if (fields.length == 10 && fields[1].length() == 2) {
-                    String[] paths = fields[9].split("\t", -1);
-                    String path = unquotePath(paths[0]);
-                    String orig = paths.length > 1 ? unquotePath(paths[1]) : null;
-                    status.entries.add(new Entry(fields[1], path, orig));
+            } else if (record.startsWith("2 ")) {
+                // 2 XY sub mH mI mW hH hI Xscore path, then the original path as the next record.
+                String[] fields = record.split(" ", 10);
+                String orig = i + 1 < records.length ? records[++i] : null;
+                if (fields.length == 10 && fields[1].length() == 2 && !fields[9].isEmpty()) {
+                    status.entries.add(new Entry(fields[1], fields[9], orig == null || orig.isEmpty() ? null : orig));
                 }
-            } else if ((line.startsWith("? ") || line.startsWith("! ")) && line.length() > 2) {
-                status.entries.add(new Entry(line.substring(0, 1) + line.substring(0, 1), unquotePath(line.substring(2)), null));
+            } else if (record.startsWith("u ")) {
+                // u XY sub m1 m2 m3 mW h1 h2 h3 path
+                String[] fields = record.split(" ", 11);
+                if (fields.length == 11 && fields[1].length() == 2 && !fields[10].isEmpty()) {
+                    status.entries.add(new Entry(fields[1], fields[10], null, true));
+                }
+            } else if ((record.startsWith("? ") || record.startsWith("! ")) && record.length() > 2) {
+                status.entries.add(new Entry(record.substring(0, 1) + record.substring(0, 1), record.substring(2), null));
             }
         }
         return status;
@@ -147,34 +170,5 @@ public final class GitStatusParser {
             }
         }
         return new int[]{ahead, behind};
-    }
-
-    private static String unquotePath(String path) {
-        // Porcelain v2 C-quotes paths with special characters.
-        if (path.length() >= 2 && path.startsWith("\"") && path.endsWith("\"")) {
-            String inner = path.substring(1, path.length() - 1);
-            StringBuilder out = new StringBuilder();
-            for (int i = 0; i < inner.length(); i++) {
-                char c = inner.charAt(i);
-                if (c == '\\' && i + 1 < inner.length()) {
-                    char e = inner.charAt(++i);
-                    switch (e) {
-                        case 'n': out.append('\n'); break;
-                        case 't': out.append('\t'); break;
-                        case '"': out.append('"'); break;
-                        case '\\': out.append('\\'); break;
-                        default: out.append(e); break;
-                    }
-                } else {
-                    out.append(c);
-                }
-            }
-            return out.toString();
-        }
-        return path;
-    }
-
-    private static String stripCarriageReturn(String line) {
-        return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
     }
 }

@@ -15,8 +15,6 @@ import androidx.annotation.WorkerThread;
 import com.termux.shared.termux.TermuxConstants;
 
 import java.io.File;
-import java.util.ArrayDeque;
-import java.util.Deque;
 
 /** Reads the storage values shown by {@link SystemMonitorActivity}. Walking directories is slow, so call it rarely. */
 @WorkerThread
@@ -33,8 +31,13 @@ final class StorageSampler {
 
     private StorageSampler() {}
 
+    /**
+     * Read the storage values.
+     *
+     * @throws InterruptedException if the thread was interrupted, like when the monitor closed.
+     */
     @NonNull
-    static Snapshot sample(@NonNull Context context) {
+    static Snapshot sample(@NonNull Context context) throws InterruptedException {
         Snapshot snapshot = new Snapshot();
 
         long[] data = getFilesystemSize(context.getFilesDir());
@@ -45,14 +48,12 @@ final class StorageSampler {
         snapshot.sharedFree = shared[0];
         snapshot.sharedTotal = shared[1];
 
-        snapshot.prefixSize = getDiskUsage(new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH));
-        snapshot.homeSize = getDiskUsage(new File(TermuxConstants.TERMUX_HOME_DIR_PATH));
-        File dataDir = context.getApplicationInfo().dataDir != null ? new File(context.getApplicationInfo().dataDir) : null;
-        if (dataDir != null) {
-            long dataDirSize = getDiskUsage(dataDir);
-            if (dataDirSize >= 0 && snapshot.prefixSize >= 0 && snapshot.homeSize >= 0)
-                snapshot.otherAppDataSize = Math.max(0, dataDirSize - snapshot.prefixSize - snapshot.homeSize);
-        }
+        // One walk of the data directory, which has $PREFIX and $HOME in it.
+        DiskUsageWalker.Usage usage = DiskUsageWalker.walk(FILE_SYSTEM, context.getApplicationInfo().dataDir,
+            TermuxConstants.TERMUX_PREFIX_DIR_PATH, TermuxConstants.TERMUX_HOME_DIR_PATH);
+        snapshot.prefixSize = usage.prefix;
+        snapshot.homeSize = usage.home;
+        snapshot.otherAppDataSize = usage.other;
         return snapshot;
     }
 
@@ -68,37 +69,24 @@ final class StorageSampler {
         }
     }
 
-    /**
-     * Get the disk use of a directory tree in bytes, like `du`, without following symbolic links.
-     * Returns -1 if {@code root} does not exist.
-     */
-    static long getDiskUsage(@NonNull File root) {
-        Deque<File> pending = new ArrayDeque<>();
-        long total = 0;
-        StructStat rootStat;
-        try {
-            rootStat = Os.lstat(root.getPath());
-        } catch (ErrnoException e) {
-            return -1;
-        }
-        total += rootStat.st_blocks * 512;
-        if (!OsConstants.S_ISDIR(rootStat.st_mode)) return total;
-        pending.add(root);
-
-        while (!pending.isEmpty()) {
-            File[] children = pending.poll().listFiles();
-            if (children == null) continue;
-            for (File child : children) {
-                try {
-                    StructStat stat = Os.lstat(child.getPath());
-                    total += stat.st_blocks * 512;
-                    if (OsConstants.S_ISDIR(stat.st_mode)) pending.add(child);
-                } catch (ErrnoException e) {
-                    // Removed while walking, or not accessible.
-                }
+    /** The real file system for {@link DiskUsageWalker}, which does not follow symbolic links. */
+    private static final DiskUsageWalker.FileSystem FILE_SYSTEM = new DiskUsageWalker.FileSystem() {
+        @Nullable
+        @Override
+        public DiskUsageWalker.Node lstat(@NonNull String path) {
+            try {
+                StructStat stat = Os.lstat(path);
+                return new DiskUsageWalker.Node(stat.st_blocks * 512, OsConstants.S_ISDIR(stat.st_mode), stat.st_dev, stat.st_ino);
+            } catch (ErrnoException e) {
+                return null;
             }
         }
-        return total;
-    }
+
+        @Nullable
+        @Override
+        public String[] list(@NonNull String path) {
+            return new File(path).list();
+        }
+    };
 
 }

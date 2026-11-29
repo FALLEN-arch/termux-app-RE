@@ -35,6 +35,15 @@ public final class SshManagerDialogs {
 
     private SshManagerDialogs() {}
 
+    /**
+     * Whether {@code activity} can't show dialogs anymore. Check it in every callback that comes
+     * after a background command: the activity is also destroyed without finishing when it is
+     * recreated, and showing a dialog on it then crashes the app.
+     */
+    static boolean isGone(@NonNull TermuxActivity activity) {
+        return activity.isFinishing() || activity.isDestroyed();
+    }
+
     /** Whether the openssh package (the {@code ssh} binary) is installed. */
     public static boolean isSshInstalled() {
         return new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/ssh").canExecute();
@@ -132,8 +141,9 @@ public final class SshManagerDialogs {
                         new MaterialAlertDialogBuilder(activity)
                             .setMessage(activity.getString(R.string.feature_devtools_ssh_delete_confirm, connection.label))
                             .setPositiveButton(R.string.feature_devtools_ssh_delete, (dd, ww) -> {
-                                SshConnectionStore.delete(activity, connection.label);
+                                String error = SshConnectionStore.delete(activity, connection.label);
                                 showConnectionList(activity);
+                                showConfigError(activity, error);
                             })
                             .setNegativeButton(R.string.feature_devtools_cancel, null)
                             .show();
@@ -188,22 +198,16 @@ public final class SshManagerDialogs {
         sync.setChecked(existing == null || existing.syncToConfig);
         root.addView(sync);
 
-        new MaterialAlertDialogBuilder(activity)
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(activity)
             .setTitle(existing == null ? R.string.feature_devtools_ssh_add : R.string.feature_devtools_ssh_edit)
             .setView(new ScrollView(activity) {{ addView(root); }})
-            .setPositiveButton(R.string.feature_devtools_save, (d, w) -> {
-                String labelText = label.getText().toString().trim();
-                String hostText = host.getText().toString().trim();
-                if (labelText.isEmpty() || hostText.isEmpty()) {
-                    Toast.makeText(activity, R.string.feature_devtools_ssh_label_required, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                String userText = user.getText().toString().trim();
-                if (!SshCommandBuilder.isValidDestinationPart(hostText) ||
-                    (!userText.isEmpty() && !SshCommandBuilder.isValidDestinationPart(userText))) {
-                    Toast.makeText(activity, R.string.feature_devtools_ssh_invalid_destination, Toast.LENGTH_LONG).show();
-                    return;
-                }
+            .setPositiveButton(R.string.feature_devtools_save, null)
+            .setNegativeButton(R.string.feature_devtools_cancel, null)
+            .create();
+        // The click listener replaces the default one once the dialog is shown, so that the
+        // dialog stays open with the input when it is invalid.
+        dialog.setOnShowListener(d -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            .setOnClickListener(v -> {
                 int portValue = 0;
                 try {
                     String portText = port.getText().toString().trim();
@@ -211,19 +215,66 @@ public final class SshManagerDialogs {
                 } catch (NumberFormatException e) {
                     portValue = 0;
                 }
-                SshConnection connection = new SshConnection(labelText,
-                    user.getText().toString().trim(), hostText, portValue,
+                SshConnection connection = new SshConnection(label.getText().toString().trim(),
+                    user.getText().toString().trim(), host.getText().toString().trim(), portValue,
                     identity.getText().toString().trim(), jump.getText().toString().trim(),
                     extra.getText().toString().trim(), sync.isChecked());
-                SshConnectionStore.upsert(activity, connection);
+                int error = validate(connection);
+                if (error != 0) {
+                    Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                List<SshConnection> connections = SshConnectionStore.load(activity);
+                if (!SshConnectionStore.put(connections, existing == null ? null : existing.label, connection)) {
+                    Toast.makeText(activity, activity.getString(R.string.feature_devtools_ssh_label_exists,
+                        connection.label), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                dialog.dismiss();
+                String saveError = SshConnectionStore.save(activity, connections);
                 showConnectionList(activity);
-            })
-            .setNegativeButton(R.string.feature_devtools_cancel, null)
+                showConfigError(activity, saveError);
+            }));
+        dialog.show();
+    }
+
+    /**
+     * Check the input of the edit dialog. Every value may end up in a {@code Host} block of
+     * {@code ~/.ssh/config}, where a bad value breaks every ssh command, or on the ssh command line.
+     *
+     * @return 0, or the string resource of the problem.
+     */
+    private static int validate(@NonNull SshConnection c) {
+        if (c.label.isEmpty() || c.host.isEmpty()) return R.string.feature_devtools_ssh_label_required;
+        if (!SshConfigCodec.isValidLabel(c.label)) return R.string.feature_devtools_ssh_invalid_label;
+        if (!SshCommandBuilder.isValidDestinationPart(c.host) || !SshConfigCodec.isValidValue(c.host) ||
+            (!c.user.isEmpty() && (!SshCommandBuilder.isValidDestinationPart(c.user) || !SshConfigCodec.isValidValue(c.user))))
+            return R.string.feature_devtools_ssh_invalid_destination;
+        if (!SshConfigCodec.isValidValue(c.identityFile)) return R.string.feature_devtools_ssh_invalid_identity;
+        if (!SshConfigCodec.isValidJumpHost(c.jumpHost)) return R.string.feature_devtools_ssh_invalid_jump;
+        if (!SshConfigCodec.isValidExtraOptions(c.extraOptions)) return R.string.feature_devtools_ssh_invalid_extra;
+        return 0;
+    }
+
+    /** Tell the user that {@code ~/.ssh/config} was not updated, if {@code message} is set. */
+    private static void showConfigError(@NonNull TermuxActivity activity, @Nullable String message) {
+        if (message == null || isGone(activity)) return;
+        new MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.feature_devtools_ssh_config_error_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.feature_devtools_ok, null)
             .show();
     }
 
     private static void importConfig(@NonNull TermuxActivity activity) {
-        String config = SshConnectionStore.readConfigFile();
+        String config;
+        try {
+            config = SshConnectionStore.readConfigFile();
+        } catch (java.io.IOException e) {
+            Toast.makeText(activity, activity.getString(R.string.feature_devtools_ssh_config_unreadable,
+                String.valueOf(e.getMessage())), Toast.LENGTH_LONG).show();
+            return;
+        }
         if (config == null) {
             Toast.makeText(activity, R.string.feature_devtools_ssh_no_config, Toast.LENGTH_LONG).show();
             return;
@@ -244,10 +295,11 @@ public final class SshManagerDialogs {
                 added++;
             }
         }
-        if (added > 0) SshConnectionStore.save(activity, current);
+        String error = added > 0 ? SshConnectionStore.save(activity, current) : null;
         Toast.makeText(activity, activity.getString(R.string.feature_devtools_ssh_imported, added),
             Toast.LENGTH_LONG).show();
         showConnectionList(activity);
+        showConfigError(activity, error);
     }
 
     private static void showKeys(@NonNull TermuxActivity activity) {
@@ -308,6 +360,7 @@ public final class SshManagerDialogs {
                     keyPath, passphrase.getText().toString(), "");
                 TermuxCommandRunner.run(activity,
                     argv.toArray(new String[0]), null, null, 60000, result -> {
+                        if (isGone(activity)) return;
                         if (result.isSuccessful()) {
                             Toast.makeText(activity, R.string.feature_devtools_ssh_key_generated,
                                 Toast.LENGTH_SHORT).show();

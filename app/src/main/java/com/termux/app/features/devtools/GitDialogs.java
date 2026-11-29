@@ -1,5 +1,6 @@
 package com.termux.app.features.devtools;
 
+import android.app.Dialog;
 import android.app.ProgressDialog;
 import android.text.InputType;
 import android.view.View;
@@ -14,6 +15,8 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
@@ -109,10 +112,13 @@ public final class GitDialogs {
                 String urlText = url.getText().toString().trim();
                 String dirText = dir.getText().toString().trim();
                 if (urlText.isEmpty() || dirText.isEmpty()) return;
+                // A "URL" like --upload-pack=<command> would be an option that runs a command.
+                if (!GitCommands.isValidCloneUrl(urlText)) {
+                    Toast.makeText(activity, R.string.feature_devtools_git_invalid_url, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 // Cloning needs credentials/prompts, so it runs visibly in a terminal session.
-                String command = "git " + TermuxCommandRunner.shellQuote("clone")
-                    + " " + TermuxCommandRunner.shellQuote(urlText)
-                    + " " + TermuxCommandRunner.shellQuote(dirText);
+                String command = GitCommands.toShellCommand(GitCommands.clone(urlText, dirText));
                 TermuxSessionLauncher.runInNewSession(activity, "git clone", command, true, null);
             })
             .setNegativeButton(R.string.feature_devtools_cancel, null)
@@ -176,6 +182,7 @@ public final class GitDialogs {
     private static void showStatus(@NonNull TermuxActivity activity, @NonNull String repo) {
         runGit(activity, GitCommands.status(repo), result -> {
             GitStatusParser.Status status = GitStatusParser.parse(result.stdout);
+            List<GitStatusParser.Entry> conflicted = status.conflicted();
             List<GitStatusParser.Entry> staged = status.staged();
             List<GitStatusParser.Entry> unstaged = status.unstaged();
             List<GitStatusParser.Entry> untracked = status.untracked();
@@ -183,6 +190,12 @@ public final class GitDialogs {
             List<String> labels = new ArrayList<>();
             List<GitStatusParser.Entry> entries = new ArrayList<>();
             List<Boolean> isStagedRow = new ArrayList<>();
+            // Conflicts first: they block the merge or rebase until they are resolved and staged.
+            for (GitStatusParser.Entry e : conflicted) {
+                labels.add(activity.getString(R.string.feature_devtools_git_conflict_row, e.path));
+                entries.add(e);
+                isStagedRow.add(false);
+            }
             for (GitStatusParser.Entry e : staged) {
                 labels.add("[staged] " + e.path);
                 entries.add(e);
@@ -219,7 +232,13 @@ public final class GitDialogs {
                                          @NonNull GitStatusParser.Entry entry, boolean stagedRow) {
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        if (entry.isUntracked() || !stagedRow) {
+        if (entry.conflict) {
+            // Staging a conflicted file is how git marks it as resolved.
+            items.add(activity.getString(R.string.feature_devtools_git_mark_resolved));
+            actions.add(() -> runGit(activity,
+                GitCommands.stage(repo, Collections.singletonList(entry.path)),
+                result -> toastResult(activity, result, () -> showStatus(activity, repo))));
+        } else if (entry.isUntracked() || !stagedRow) {
             items.add(activity.getString(R.string.feature_devtools_git_stage));
             actions.add(() -> runGit(activity,
                 GitCommands.stage(repo, Collections.singletonList(entry.path)),
@@ -320,7 +339,8 @@ public final class GitDialogs {
             if (result.isSuccessful() && !result.stdout.isEmpty()) {
                 text.append("\n---\n").append(result.stdout);
             }
-            showScrollableText(activity, commit.shortHash() + "  " + commit.subject, text.toString());
+            showScrollableText(activity, commit.shortHash() + "  " + commit.subject, text.toString(),
+                repo, "git show", GitCommands.showCommit(repo, commit.hash));
         });
     }
 
@@ -380,25 +400,39 @@ public final class GitDialogs {
                 activity.getString(staged
                     ? R.string.feature_devtools_git_diff_staged
                     : R.string.feature_devtools_git_diff),
-                diff);
+                diff, repo, "git diff", GitCommands.diff(repo, staged, path));
         });
     }
 
+    /**
+     * Show command output in a dialog. Long output is cut to {@link TruncatedText#MAX_DISPLAY_CHARS}
+     * so laying it out does not freeze the app, and {@code terminalArgv} can then be opened in a
+     * terminal session, where git shows all of it in its pager.
+     */
     private static void showScrollableText(@NonNull TermuxActivity activity, @NonNull String title,
-                                           @NonNull String text) {
+                                           @NonNull String text, @NonNull String repo,
+                                           @NonNull String sessionName, @NonNull List<String> terminalArgv) {
+        TruncatedText shown = TruncatedText.of(text, TruncatedText.MAX_DISPLAY_CHARS);
         ScrollView scroll = new ScrollView(activity);
         TextView view = new TextView(activity);
-        view.setText(text);
+        view.setText(shown.text);
         view.setTypeface(android.graphics.Typeface.MONOSPACE);
         view.setTextIsSelectable(true);
         int padding = SshManagerDialogs.dp(activity, 16);
         view.setPadding(padding, padding, padding, padding);
         scroll.addView(view);
-        new MaterialAlertDialogBuilder(activity)
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setView(scroll)
-            .setPositiveButton(R.string.feature_devtools_ok, null)
-            .show();
+            .setPositiveButton(R.string.feature_devtools_ok, null);
+        if (shown.truncated) {
+            builder.setMessage(activity.getString(R.string.feature_devtools_git_truncated,
+                TruncatedText.MAX_DISPLAY_CHARS / 1024));
+            builder.setNeutralButton(R.string.feature_devtools_git_open_in_terminal, (d, w) ->
+                TermuxSessionLauncher.runInNewSession(activity, sessionName,
+                    GitCommands.toShellCommand(terminalArgv), true, repo));
+        }
+        builder.show();
     }
 
     /** Network and credential operations run visibly in a terminal session so prompts work. */
@@ -408,22 +442,41 @@ public final class GitDialogs {
         TermuxSessionLauncher.runInNewSession(activity, "git " + sessionName, command, true, repo);
     }
 
+    /**
+     * Run a git command in the background with a progress dialog, then call {@code callback}. The
+     * callback is not called if the activity went away meanwhile: it is also destroyed without
+     * finishing when it is recreated, like after a night mode or style change, and a dialog shown
+     * on it then would crash the app and end all sessions.
+     */
     private static void runGit(@NonNull TermuxActivity activity, @NonNull List<String> argv,
                                @NonNull TermuxCommandRunner.Callback callback) {
-        if (activity.isFinishing()) return;
+        if (SshManagerDialogs.isGone(activity)) return;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setMessage(activity.getString(R.string.feature_devtools_git_running));
         progress.setCancelable(false);
         progress.show();
-        TermuxCommandRunner.run(activity, argv.toArray(new String[0]), null, null, 120000, result -> {
-            try {
-                progress.dismiss();
-            } catch (IllegalArgumentException e) {
-                // Activity went away while the command ran.
+        // Close the progress dialog while its window still exists if the activity is destroyed.
+        DefaultLifecycleObserver observer = new DefaultLifecycleObserver() {
+            @Override
+            public void onDestroy(@NonNull LifecycleOwner owner) {
+                dismissQuietly(progress);
             }
-            if (activity.isFinishing()) return;
+        };
+        activity.getLifecycle().addObserver(observer);
+        TermuxCommandRunner.run(activity, argv.toArray(new String[0]), null, null, 120000, result -> {
+            activity.getLifecycle().removeObserver(observer);
+            dismissQuietly(progress);
+            if (SshManagerDialogs.isGone(activity)) return;
             callback.onResult(result);
         });
+    }
+
+    private static void dismissQuietly(@NonNull Dialog dialog) {
+        try {
+            if (dialog.isShowing()) dialog.dismiss();
+        } catch (RuntimeException e) {
+            // The window of the activity is already gone.
+        }
     }
 
     private static void toastResult(@NonNull TermuxActivity activity,

@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.R;
+import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
 import java.io.ByteArrayOutputStream;
@@ -29,6 +31,7 @@ public final class SshConnectionStore {
 
     /** Preferences file for the devtools area. */
     public static final String PREFS_NAME = "termux_re_devtools";
+    private static final String LOG_TAG = "SshConnectionStore";
     private static final String KEY_CONNECTIONS = "ssh_connections";
     private static final String KEY_GIT_RECENT = "git_recent_repos";
     private static final int MAX_RECENT_REPOS = 10;
@@ -47,34 +50,65 @@ public final class SshConnectionStore {
         return connections != null ? connections : new ArrayList<>();
     }
 
-    /** Save connections and re-sync the managed block in {@code ~/.ssh/config}. */
-    public static void save(@NonNull Context context, @NonNull List<SshConnection> connections) {
+    /**
+     * Save connections and update the managed block in {@code ~/.ssh/config}.
+     *
+     * @return {@code null}, or a message for the user if {@code ~/.ssh/config} could not be
+     *     updated. The connections are saved in the app either way.
+     */
+    @Nullable
+    public static String save(@NonNull Context context, @NonNull List<SshConnection> connections) {
         prefs(context).edit().putString(KEY_CONNECTIONS, SshConnection.listToJson(connections)).apply();
-        syncConfig(connections);
+        try {
+            syncConfig(connections);
+            return null;
+        } catch (SshConfigCodec.DamagedMarkersException e) {
+            Logger.logError(LOG_TAG, "Not updating " + configFile() + ": " + e.getMessage());
+            return context.getString(R.string.feature_devtools_ssh_config_markers_damaged);
+        } catch (IOException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to update " + configFile(), e);
+            String detail = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            return context.getString(R.string.feature_devtools_ssh_config_failed, detail);
+        }
     }
 
-    /** Add or replace by label (case-insensitive), then save. */
-    public static void upsert(@NonNull Context context, @NonNull SshConnection connection) {
-        List<SshConnection> connections = load(context);
-        boolean replaced = false;
+    /**
+     * Put {@code connection} into {@code connections}. When an existing connection is edited, it
+     * takes the place of the one labelled {@code previousLabel}, so a renamed connection is not
+     * kept twice under its old and its new label. A new connection is added at the end. Labels
+     * are compared ignoring case, like ssh compares Host patterns.
+     *
+     * @param previousLabel The label of the edited connection, or {@code null} for a new one.
+     * @return {@code false}, without changing the list, if another connection already has the
+     *     label of {@code connection}.
+     */
+    static boolean put(@NonNull List<SshConnection> connections, @Nullable String previousLabel,
+                       @NonNull SshConnection connection) {
+        int previous = -1;
         for (int i = 0; i < connections.size(); i++) {
-            if (connections.get(i).label.equalsIgnoreCase(connection.label)) {
-                connections.set(i, connection);
-                replaced = true;
-                break;
+            String label = connections.get(i).label;
+            if (previousLabel != null && previous == -1 && label.equalsIgnoreCase(previousLabel)) {
+                previous = i;
+            } else if (label.equalsIgnoreCase(connection.label)) {
+                return false;
             }
         }
-        if (!replaced) connections.add(connection);
-        save(context, connections);
+        if (previous == -1) {
+            connections.add(connection);
+        } else {
+            connections.set(previous, connection);
+        }
+        return true;
     }
 
-    /** Delete the connection with this label, then save. */
-    public static void delete(@NonNull Context context, @NonNull String label) {
+    /** Delete the connection with this label, then save. Returns like {@link #save}. */
+    @Nullable
+    public static String delete(@NonNull Context context, @NonNull String label) {
         List<SshConnection> connections = load(context);
         for (int i = connections.size() - 1; i >= 0; i--) {
             if (connections.get(i).label.equalsIgnoreCase(label)) connections.remove(i);
         }
-        save(context, connections);
+        return save(context, connections);
     }
 
     /** The user's ssh config file. */
@@ -83,38 +117,80 @@ public final class SshConnectionStore {
         return new File(TermuxConstants.TERMUX_HOME_DIR_PATH + "/.ssh/config");
     }
 
-    /** Read {@code ~/.ssh/config}, or null when it does not exist or cannot be read. */
+    /**
+     * Read {@code ~/.ssh/config}.
+     *
+     * @return The text, or {@code null} if there is no such file.
+     * @throws IOException if the file exists but can't be read.
+     */
     @Nullable
-    public static String readConfigFile() {
+    public static String readConfigFile() throws IOException {
         File file = configFile();
-        if (!file.isFile() || !file.canRead()) return null;
+        return file.exists() ? readFile(file) : null;
+    }
+
+    @NonNull
+    private static String readFile(@NonNull File file) throws IOException {
         try (FileInputStream in = new FileInputStream(file);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return null;
         }
     }
 
+    /** Update the managed block in {@code ~/.ssh/config}, see {@link #writeConfig}. */
+    public static void syncConfig(@NonNull List<SshConnection> connections)
+        throws IOException, SshConfigCodec.DamagedMarkersException {
+        writeConfig(configFile(), connections);
+    }
+
     /**
-     * Rewrite {@code ~/.ssh/config} with the managed block synced. Returns false when the file
-     * could not be written.
+     * Update the managed block in the ssh config {@code file}. The file is not written if its text
+     * would not change, or if no connection is synced and it has no managed block. A file that
+     * exists but can't be read is never treated as empty. The new text is written to a temporary
+     * file in the same directory, flushed to the disk and renamed over the file, so the file is
+     * never left half written. It is only readable and writable by the app (0600), which ssh
+     * requires. A symbolic link, like to a config in a dotfiles repository, is kept, and the file
+     * it points to is updated.
+     *
+     * @return Whether the file was written.
      */
-    public static boolean syncConfig(@NonNull List<SshConnection> connections) {
-        File file = configFile();
-        File parent = file.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return false;
-        String existing = readConfigFile();
-        String updated = SshConfigCodec.spliceManagedBlock(existing == null ? "" : existing, connections);
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(updated.getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (IOException e) {
-            return false;
+    static boolean writeConfig(@NonNull File file, @NonNull List<SshConnection> connections)
+        throws IOException, SshConfigCodec.DamagedMarkersException {
+        String existing = file.exists() ? readFile(file) : null;
+        String updated = SshConfigCodec.updatedConfig(existing, connections);
+        if (updated == null) return false;
+
+        File target = existing != null ? file.getCanonicalFile() : file;
+        File parent = target.getAbsoluteFile().getParentFile();
+        if (parent == null) throw new IOException("No directory for " + target);
+        if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Could not create " + parent);
+
+        File temp = new File(parent, "." + target.getName() + ".termux-re-tmp");
+        try {
+            if (temp.exists() && !temp.delete()) throw new IOException("Could not delete " + temp);
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                setOwnerOnlyPermissions(temp);
+                out.write(updated.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                out.getFD().sync();
+            }
+            if (!temp.renameTo(target)) throw new IOException("Could not replace " + target);
+        } finally {
+            if (temp.exists()) //noinspection ResultOfMethodCallIgnored
+                temp.delete();
         }
+        return true;
+    }
+
+    /** Set the permissions of {@code file} to 0600. */
+    private static void setOwnerOnlyPermissions(@NonNull File file) throws IOException {
+        boolean ok = file.setReadable(false, false) & file.setWritable(false, false)
+            & file.setExecutable(false, false)
+            & file.setReadable(true, true) & file.setWritable(true, true);
+        if (!ok) throw new IOException("Could not set the permissions of " + file);
     }
 
     /** Recent repositories for the Git integration, most recent first. */

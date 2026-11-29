@@ -327,6 +327,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStart();
 
+        // Take back the size of a session that the floating terminal resized, see SharedSessionSize.
+        com.termux.app.features.system.floating.FloatingTerminalService.onActivityTerminalVisibilityChanged(mTerminalView, true);
+
         if (mPreferences.isTerminalMarginAdjustmentEnabled())
             addTermuxActivityRootViewGlobalLayoutListener();
 
@@ -384,6 +387,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStop();
+
+        com.termux.app.features.system.floating.FloatingTerminalService.onActivityTerminalVisibilityChanged(mTerminalView, false);
 
         removeTermuxActivityRootViewGlobalLayoutListener();
 
