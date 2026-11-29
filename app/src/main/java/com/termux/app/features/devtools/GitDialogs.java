@@ -109,10 +109,13 @@ public final class GitDialogs {
                 String urlText = url.getText().toString().trim();
                 String dirText = dir.getText().toString().trim();
                 if (urlText.isEmpty() || dirText.isEmpty()) return;
+                // A "URL" like --upload-pack=<command> would be an option that runs a command.
+                if (!GitCommands.isValidCloneUrl(urlText)) {
+                    Toast.makeText(activity, R.string.feature_devtools_git_invalid_url, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 // Cloning needs credentials/prompts, so it runs visibly in a terminal session.
-                String command = "git " + TermuxCommandRunner.shellQuote("clone")
-                    + " " + TermuxCommandRunner.shellQuote(urlText)
-                    + " " + TermuxCommandRunner.shellQuote(dirText);
+                String command = GitCommands.toShellCommand(GitCommands.clone(urlText, dirText));
                 TermuxSessionLauncher.runInNewSession(activity, "git clone", command, true, null);
             })
             .setNegativeButton(R.string.feature_devtools_cancel, null)

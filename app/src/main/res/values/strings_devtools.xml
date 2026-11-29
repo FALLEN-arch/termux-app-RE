@@ -47,6 +47,7 @@
     <string name="feature_devtools_git_clone">Clone…</string>
     <string name="feature_devtools_git_clone_url">Repository URL</string>
     <string name="feature_devtools_git_clone_dir">Target directory</string>
+    <string name="feature_devtools_git_invalid_url">That is not a repository URL. A URL can\'t start with "-" or have line breaks.</string>
     <string name="feature_devtools_git_not_a_repo">Not a git repository: %1$s</string>
     <string name="feature_devtools_git_status">Status</string>
     <string name="feature_devtools_git_branches">Branches</string>

@@ -92,11 +92,28 @@ public final class GitCommands {
     }
 
     public static List<String> switchBranch(String repo, String branch) {
-        return Arrays.asList("git", "-C", repo, "switch", branch);
+        // "--" keeps a branch name starting with "-" from being parsed as an option.
+        return Arrays.asList("git", "-C", repo, "switch", "--", branch);
     }
 
     public static List<String> createBranch(String repo, String branch) {
+        // The name is the argument of -c, so it can't be taken as another option.
         return Arrays.asList("git", "-C", repo, "switch", "-c", branch);
+    }
+
+    /**
+     * Clone {@code url} into {@code directory}. "--" ends the options, so a URL like
+     * {@code --upload-pack=<command>} can't be taken as one. {@link #isValidCloneUrl} rejects
+     * such URLs before this is built.
+     */
+    public static List<String> clone(String url, String directory) {
+        return Arrays.asList("git", "clone", "--", url, directory);
+    }
+
+    /** Whether {@code url} can be cloned: not empty, one line, and not starting with "-". */
+    public static boolean isValidCloneUrl(String url) {
+        return url != null && !url.isEmpty() && !url.startsWith("-")
+            && url.indexOf('\n') < 0 && url.indexOf('\r') < 0;
     }
 
     /** Wrap argv for display in a session; every argument is safely quoted. */

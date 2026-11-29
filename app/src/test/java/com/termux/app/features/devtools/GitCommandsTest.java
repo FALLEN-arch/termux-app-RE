@@ -37,6 +37,34 @@ public class GitCommandsTest {
     }
 
     @Test
+    public void testCloneEndsOptionsBeforeTheUrl() {
+        Assert.assertEquals(
+            Arrays.asList("git", "clone", "--", "https://example.com/r.git", "/home/r"),
+            GitCommands.clone("https://example.com/r.git", "/home/r"));
+        // Even if it got through, after "--" an option-like URL is only a (bad) repository name.
+        Assert.assertEquals("'git' 'clone' '--' '--upload-pack=touch /tmp/x' '/home/r'",
+            GitCommands.toShellCommand(GitCommands.clone("--upload-pack=touch /tmp/x", "/home/r")));
+    }
+
+    @Test
+    public void testCloneUrlValidation() {
+        Assert.assertTrue(GitCommands.isValidCloneUrl("https://github.com/a/b.git"));
+        Assert.assertTrue(GitCommands.isValidCloneUrl("git@github.com:a/b.git"));
+        Assert.assertTrue(GitCommands.isValidCloneUrl("/home/local/repo"));
+        Assert.assertFalse(GitCommands.isValidCloneUrl("--upload-pack=touch /tmp/x"));
+        Assert.assertFalse(GitCommands.isValidCloneUrl("-u"));
+        Assert.assertFalse(GitCommands.isValidCloneUrl(""));
+        Assert.assertFalse(GitCommands.isValidCloneUrl(null));
+        Assert.assertFalse(GitCommands.isValidCloneUrl("https://a/b\n--upload-pack=x"));
+    }
+
+    @Test
+    public void testSwitchEndsOptionsBeforeTheBranch() {
+        Assert.assertEquals(Arrays.asList("git", "-C", "/r", "switch", "--", "-evil"),
+            GitCommands.switchBranch("/r", "-evil"));
+    }
+
+    @Test
     public void testToShellCommandQuotes() {
         Assert.assertEquals("'git' '-C' '/r; rm' 'pull'",
             GitCommands.toShellCommand(Arrays.asList("git", "-C", "/r; rm", "pull")));
