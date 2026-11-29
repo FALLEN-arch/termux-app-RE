@@ -35,8 +35,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Saves the terminal sessions, so they can be restored when the app is started again after its
@@ -61,8 +65,17 @@ public final class SessionPersistence {
 
     private static final String SNAPSHOT_FILE_NAME = "sessions.json";
     private static final long SAVE_DELAY_MILLIS = 1000;
+    /**
+     * How long a synchronous save waits for its write, like on Exit. It runs on the main thread, so
+     * it must stay well below the time Android waits before it reports the app as not responding.
+     */
+    static final long SYNCHRONOUS_SAVE_TIMEOUT_MILLIS = 3000;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    /**
+     * The save thread. All files are written and deleted on it, in the order the saves were
+     * requested, so an older snapshot that is still queued can't replace a newer one.
+     */
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     @Nullable private static WeakReference<TermuxService> sScheduledService;
@@ -101,7 +114,8 @@ public final class SessionPersistence {
     /**
      * Save the sessions of {@code service} now, with their transcripts if enabled.
      *
-     * @param synchronous Write the files before returning, like when the process may end soon.
+     * @param synchronous Wait until the files are written, like when the process may end soon. The
+     *                    wait is limited to {@link #SYNCHRONOUS_SAVE_TIMEOUT_MILLIS}.
      */
     @MainThread
     public static void saveNow(@Nullable TermuxService service, boolean synchronous) {
@@ -122,7 +136,7 @@ public final class SessionPersistence {
         Context context = service.getApplicationContext();
         File directory = getDirectory(context);
         if (!SessionsPreferences.isRestoreSessionsEnabled(context)) {
-            EXECUTOR.execute(() -> deleteDirectoryFiles(directory, null));
+            runOnSaveThread(() -> deleteDirectoryFiles(directory, null), synchronous);
             return;
         }
         boolean saveTranscripts = SessionsPreferences.isSaveTranscriptsEnabled(context);
@@ -168,8 +182,41 @@ public final class SessionPersistence {
             snapshot.sessions.add(saved);
         }
 
-        Runnable write = () -> writeSnapshot(directory, snapshot, newTranscripts);
-        if (synchronous) write.run(); else EXECUTOR.execute(write);
+        runOnSaveThread(() -> writeSnapshot(directory, snapshot, newTranscripts), synchronous);
+    }
+
+    /**
+     * Run {@code task} on the save thread after the tasks queued before it.
+     *
+     * @param synchronous Wait until it finished, at most {@link #SYNCHRONOUS_SAVE_TIMEOUT_MILLIS}.
+     */
+    static void runOnSaveThread(@NonNull Runnable task, boolean synchronous) {
+        if (synchronous)
+            runOnSaveThreadAndWait(task, SYNCHRONOUS_SAVE_TIMEOUT_MILLIS);
+        else
+            EXECUTOR.execute(task);
+    }
+
+    /**
+     * Run {@code task} on the save thread after the tasks queued before it and wait until it
+     * finished, at most {@code timeoutMillis}. If the wait times out, the task still runs later, in
+     * order, so it still replaces what the older tasks wrote.
+     *
+     * @return If the task finished in time.
+     */
+    static boolean runOnSaveThreadAndWait(@NonNull Runnable task, long timeoutMillis) {
+        Future<?> future = EXECUTOR.submit(task);
+        try {
+            future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            Logger.logWarn(LOG_TAG, "Saving the sessions takes longer than " + timeoutMillis + "ms, it continues in the background");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to save sessions", e.getCause());
+        }
+        return false;
     }
 
     /** Get the handle of the current session of the activity, or the one it stored when it was stopped. */
@@ -181,8 +228,9 @@ public final class SessionPersistence {
         return preferences != null ? preferences.getCurrentSession() : null;
     }
 
-    private static synchronized void writeSnapshot(@NonNull File directory, @NonNull SessionSnapshot snapshot,
-                                                   @NonNull Map<String, String> newTranscripts) {
+    /** Write {@code snapshot} and its new transcripts. Must be run on the save thread. */
+    static synchronized void writeSnapshot(@NonNull File directory, @NonNull SessionSnapshot snapshot,
+                                           @NonNull Map<String, String> newTranscripts) {
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Failed to create " + directory);
             chmod(directory, 0700);
