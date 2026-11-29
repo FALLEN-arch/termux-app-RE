@@ -163,46 +163,53 @@ public final class TermuxThemeManager {
     static final long MAX_BACKGROUND_BITMAP_BYTES = 48L * 1024 * 1024;
 
     /**
-     * Set or, with a {@code null} {@code imageUri}, remove the terminal background image. The image
+     * Set the terminal background image (or remove it with a {@code null} {@code imageUri}). The image
      * is scaled down and stored as a JPEG, so a huge photo can't fill the storage or crash the
      * terminal when it is drawn. The old image is kept if the new one can't be read.
      *
      * Reads the whole image, so it must not be called on the main thread with an {@code imageUri}.
      */
     public static void setBackground(@NonNull Context context, @Nullable Uri imageUri, int alphaPercent, int blur) throws IOException {
-        File target = backgroundFile(context);
         if (imageUri == null) {
-            target.delete();
-        } else {
-            File source = new File(context.getCacheDir(), "theme-background.import");
-            File scaled = new File(target.getParentFile(), target.getName() + ".tmp");
-            try {
-                try (InputStream in = context.getContentResolver().openInputStream(imageUri);
-                     OutputStream out = new FileOutputStream(source)) {
-                    if (in == null) throw new IOException("Cannot open image");
-                    byte[] buf = new byte[64 * 1024]; int n; long total = 0;
-                    while ((n = in.read(buf)) > 0) {
-                        total += n;
-                        if (total > MAX_BACKGROUND_SOURCE_BYTES) throw new IOException("Image file is too large");
-                        out.write(buf, 0, n);
-                    }
+            clearBackground(context);
+            return;
+        }
+        File target = backgroundFile(context);
+        File source = new File(context.getCacheDir(), "theme-background.import");
+        File scaled = new File(target.getParentFile(), target.getName() + ".tmp");
+        try {
+            try (InputStream in = context.getContentResolver().openInputStream(imageUri);
+                 OutputStream out = new FileOutputStream(source)) {
+                if (in == null) throw new IOException("Cannot open image");
+                byte[] buf = new byte[64 * 1024]; int n; long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_BACKGROUND_SOURCE_BYTES) throw new IOException("Image file is too large");
+                    out.write(buf, 0, n);
                 }
-                android.graphics.Bitmap bitmap = decodeScaled(source, MAX_BACKGROUND_SIDE, MAX_BACKGROUND_SIDE);
-                if (bitmap == null) throw new IOException("Not an image that can be shown");
-                try (OutputStream out = new FileOutputStream(scaled)) {
-                    if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out))
-                        throw new IOException("Cannot save image");
-                } finally {
-                    bitmap.recycle();
-                }
-                if (!scaled.renameTo(target)) throw new IOException("Cannot replace " + target);
-            } finally {
-                source.delete();
-                scaled.delete();
             }
+            android.graphics.Bitmap bitmap = decodeScaled(source, MAX_BACKGROUND_SIDE, MAX_BACKGROUND_SIDE);
+            if (bitmap == null) throw new IOException("Not an image that can be shown");
+            try (OutputStream out = new FileOutputStream(scaled)) {
+                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out))
+                    throw new IOException("Cannot save image");
+            } finally {
+                bitmap.recycle();
+            }
+            if (!scaled.renameTo(target)) throw new IOException("Cannot replace " + target);
+        } finally {
+            source.delete();
+            scaled.delete();
         }
         prefs(context).edit().putInt(KEY_BG_ALPHA, alphaPercent).putInt(KEY_BG_BLUR, blur).apply();
         // The terminal loads the background image when it reloads its styling.
+        TermuxActivity.updateTermuxActivityStyling(context, false);
+    }
+
+    /** Remove the terminal background image. Only deletes a file, so it can run on the main thread. */
+    public static void clearBackground(@NonNull Context context) {
+        backgroundFile(context).delete();
+        prefs(context).edit().putInt(KEY_BG_ALPHA, 100).putInt(KEY_BG_BLUR, 0).apply();
         TermuxActivity.updateTermuxActivityStyling(context, false);
     }
 

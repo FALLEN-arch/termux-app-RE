@@ -551,12 +551,8 @@ public class ThemeStudioActivity extends AppCompatActivity {
     }
 
     private void clearBackground() {
-        try {
-            TermuxThemeManager.setBackground(this, null, 100, 0);
-            toast(getString(R.string.feature_theme_background_cleared));
-        } catch (Exception e) {
-            toast(getString(R.string.feature_theme_background_failed));
-        }
+        TermuxThemeManager.clearBackground(this);
+        toast(getString(R.string.feature_theme_background_cleared));
         bindBackgroundStatus();
     }
 
