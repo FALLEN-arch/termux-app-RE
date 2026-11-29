@@ -44,9 +44,10 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
 
     /**
-     * Set the terminal extra keys and style.
+     * Set the terminal extra keys and style from the loaded properties. Call it again after the
+     * properties were reloaded, since {@link #getExtraKeysInfo()} is only parsed here.
      */
-    private void setExtraKeys() {
+    public void setExtraKeys() {
         mExtraKeysInfo = null;
 
         try {

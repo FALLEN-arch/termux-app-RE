@@ -18,8 +18,12 @@ public final class HistoryManager {
     private TextView status;
     private Set<String> bookmarks;
 
+    /** History files above this size are not loaded, to keep the memory use low. */
+    private static final int MAX_HISTORY_MB = 8;
+
     private static final class Item {
         final File path;
+        /** The history file as read with {@link InputFiles#readRaw}. */
         final String snapshot;
         final InputFiles.Entry entry;
 
@@ -52,14 +56,14 @@ public final class HistoryManager {
                 InputUi.field(
                         activity,
                         content,
-                        activity.getString(com.termux.R.string.feature_input_text_58),
+                        activity.getString(com.termux.R.string.feature_input_history_search_hint),
                         "");
         search.setSingleLine(true);
         favourites = new CheckBox(activity);
-        favourites.setText(activity.getString(com.termux.R.string.feature_input_text_59));
+        favourites.setText(activity.getString(com.termux.R.string.feature_input_history_bookmarks_only));
         content.addView(favourites);
         status = new TextView(activity);
-        status.setText(activity.getString(com.termux.R.string.feature_input_text_60));
+        status.setText(activity.getString(com.termux.R.string.feature_input_history_loading));
         content.addView(status);
         list = new ListView(activity);
         content.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -68,12 +72,12 @@ public final class HistoryManager {
         list.setOnItemClickListener((p, v, pos, id) -> options(shown.get(pos)));
         androidx.appcompat.app.AlertDialog dialog =
                 new MaterialAlertDialogBuilder(activity)
-                        .setTitle(activity.getString(com.termux.R.string.feature_input_text_61))
+                        .setTitle(activity.getString(com.termux.R.string.feature_input_history_title))
                         .setView(content)
                         .setNegativeButton(
-                                activity.getString(com.termux.R.string.feature_input_text_62), null)
+                                activity.getString(com.termux.R.string.feature_input_history_close), null)
                         .setNeutralButton(
-                                activity.getString(com.termux.R.string.feature_input_text_63), null)
+                                activity.getString(com.termux.R.string.feature_input_history_refresh), null)
                         .create();
         dialog.show();
         dialog.getWindow()
@@ -89,27 +93,42 @@ public final class HistoryManager {
                         () -> {
                             List<Item> loaded = new ArrayList<>();
                             String error = null;
+                            Exception cause = null;
                             String[] names = {
                                 ".bash_history", ".zsh_history", ".local/share/fish/fish_history"
                             };
                             String[] shells = {"bash", "zsh", "fish"};
-                            for (int i = 0; i < names.length; i++)
-                                try {
-                                    File p = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, names[i]);
-                                    if (p.isFile()) {
-                                        if (p.length() > 8 * 1024 * 1024)
-                                            throw new java.io.IOException(
-                                                    names[i] + " exceeds the 8 MB history limit");
-                                        String text = InputFiles.read(p);
-                                        for (InputFiles.Entry e :
-                                                InputFiles.history(text, shells[i]))
-                                            loaded.add(new Item(p, text, e));
-                                    }
-                                } catch (Exception e) {
-                                    error = e.getMessage();
+                            for (int i = 0; i < names.length; i++) {
+                                File p = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, names[i]);
+                                if (!p.isFile()) continue;
+                                if (p.length() > MAX_HISTORY_MB * 1024L * 1024L) {
+                                    error =
+                                            activity.getString(
+                                                    com.termux.R.string
+                                                            .feature_input_history_too_large,
+                                                    p.getName(),
+                                                    MAX_HISTORY_MB);
+                                    cause = null;
+                                    continue;
                                 }
+                                try {
+                                    // Read as bytes: history files are not always valid UTF-8.
+                                    String text = InputFiles.readRaw(p);
+                                    for (InputFiles.Entry e :
+                                            InputFiles.history(text, shells[i]))
+                                        loaded.add(new Item(p, text, e));
+                                } catch (Exception e) {
+                                    error =
+                                            activity.getString(
+                                                    com.termux.R.string
+                                                            .feature_input_history_read_failed,
+                                                    p.getName());
+                                    cause = e;
+                                }
+                            }
                             Collections.reverse(loaded);
                             final String message = error;
+                            final Exception messageCause = cause;
                             activity.runOnUiThread(
                                     () -> {
                                         if (activity.isFinishing()) return;
@@ -117,7 +136,10 @@ public final class HistoryManager {
                                         entries.addAll(loaded);
                                         list.setEnabled(true);
                                         filter();
-                                        if (message != null) status.setText(message);
+                                        if (message != null)
+                                            status.setText(
+                                                    InputUi.withDetails(
+                                                            activity, message, messageCause));
                                     });
                         },
                         "input-history-load")
@@ -139,22 +161,26 @@ public final class HistoryManager {
         list.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, shown));
         status.setText(
                 shown.isEmpty()
-                        ? activity.getString(com.termux.R.string.feature_input_text_64)
-                        : shown.size() + " commands · tap to use or bookmark");
+                        ? activity.getString(com.termux.R.string.feature_input_history_empty)
+                        : activity.getResources()
+                                .getQuantityString(
+                                        com.termux.R.plurals.feature_input_history_count,
+                                        shown.size(),
+                                        shown.size()));
     }
 
     private void options(Item item) {
         String cmd = item.entry.command;
         new MaterialAlertDialogBuilder(activity)
-                .setTitle(activity.getString(com.termux.R.string.feature_input_text_65))
+                .setTitle(activity.getString(com.termux.R.string.feature_input_history_command_title))
                 .setMessage(cmd)
                 .setPositiveButton(
-                        activity.getString(com.termux.R.string.feature_input_text_66),
+                        activity.getString(com.termux.R.string.feature_input_history_use),
                         (d, w) -> InputActions.commandOptions(activity, cmd))
                 .setNeutralButton(
                         bookmarks.contains(cmd)
-                                ? activity.getString(com.termux.R.string.feature_input_text_67)
-                                : activity.getString(com.termux.R.string.feature_input_text_68),
+                                ? activity.getString(com.termux.R.string.feature_input_history_remove_bookmark)
+                                : activity.getString(com.termux.R.string.feature_input_history_bookmark),
                         (d, w) -> {
                             if (!bookmarks.remove(cmd)) bookmarks.add(cmd);
                             InputActions.prefs(activity)
@@ -164,17 +190,17 @@ public final class HistoryManager {
                             filter();
                         })
                 .setNegativeButton(
-                        activity.getString(com.termux.R.string.feature_input_text_69),
+                        activity.getString(com.termux.R.string.feature_input_history_more),
                         (d, w) ->
                                 new MaterialAlertDialogBuilder(activity)
                                         .setItems(
                                                 new String[] {
                                                     activity.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_70),
+                                                                    .feature_input_history_save_to_actions),
                                                     activity.getString(
                                                             com.termux.R.string
-                                                                    .feature_input_text_71)
+                                                                    .feature_input_history_delete_occurrence)
                                                 },
                                                 (x, choice) -> {
                                                     if (choice == 0)
@@ -189,30 +215,38 @@ public final class HistoryManager {
     private void delete(Item item) {
         if (item.path == null) {
             activity.showToast(
-                    activity.getString(com.termux.R.string.feature_input_text_72), false);
+                    activity.getString(com.termux.R.string.feature_input_history_bookmark_only_entry), false);
             return;
         }
         new MaterialAlertDialogBuilder(activity)
-                .setTitle(activity.getString(com.termux.R.string.feature_input_text_73))
+                .setTitle(activity.getString(com.termux.R.string.feature_input_history_delete_title))
                 .setMessage(
-                        "Delete this occurrence from "
-                                + item.path.getName()
-                                + "? A .bak copy is saved first. A running shell may write it"
-                                + " again.")
+                        activity.getString(
+                                com.termux.R.string.feature_input_history_delete_message,
+                                item.path.getName()))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(
-                        activity.getString(com.termux.R.string.feature_input_text_74),
+                        activity.getString(com.termux.R.string.feature_input_history_delete_confirm),
                         (d, w) ->
                                 new Thread(
                                                 () -> {
                                                     try {
-                                                        String current = InputFiles.read(item.path);
-                                                        if (!current.equals(item.snapshot))
-                                                            throw new java.io.IOException(
-                                                                    activity.getString(
-                                                                            com.termux.R.string
-                                                                                    .feature_input_text_75));
-                                                        InputFiles.replace(
+                                                        // Bytes are written back unchanged, except the deleted entry.
+                                                        String current =
+                                                                InputFiles.readRaw(item.path);
+                                                        if (!current.equals(item.snapshot)) {
+                                                            activity.runOnUiThread(
+                                                                    () ->
+                                                                            InputUi.error(
+                                                                                    activity,
+                                                                                    activity
+                                                                                            .getString(
+                                                                                                    com.termux.R.string
+                                                                                                            .feature_input_history_changed),
+                                                                                    null));
+                                                            return;
+                                                        }
+                                                        InputFiles.replaceRaw(
                                                                 item.path,
                                                                 InputFiles.deleteHistory(
                                                                         current, item.entry),
@@ -220,7 +254,15 @@ public final class HistoryManager {
                                                         activity.runOnUiThread(this::load);
                                                     } catch (Exception e) {
                                                         activity.runOnUiThread(
-                                                                () -> InputUi.error(activity, e));
+                                                                () ->
+                                                                        InputUi.error(
+                                                                                activity,
+                                                                                activity.getString(
+                                                                                        com.termux.R.string
+                                                                                                .feature_input_history_delete_failed,
+                                                                                        item.path
+                                                                                                .getName()),
+                                                                                e));
                                                     }
                                                 },
                                                 "input-history-delete")

@@ -1232,6 +1232,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mProperties != null) {
             reloadProperties();
 
+            // The extra keys are parsed from the properties, so parse the reloaded ones.
+            if (mTermuxTerminalExtraKeys != null)
+                mTermuxTerminalExtraKeys.setExtraKeys();
+
             if (mExtraKeysView != null) {
                 mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
                 mExtraKeysView.reload(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);

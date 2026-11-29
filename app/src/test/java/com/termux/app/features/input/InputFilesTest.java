@@ -2,9 +2,12 @@ package com.termux.app.features.input;
 
 import static org.junit.Assert.*;
 
+import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
+
 import org.junit.Test;
 
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.List;
 import java.util.Properties;
@@ -85,6 +88,90 @@ public class InputFilesTest {
         assertEquals(
                 "echo \\n",
                 InputFiles.history("- cmd: echo \\\\n\n  when: 1\n", "fish").get(0).command);
+    }
+
+    /** Write {@code text} like zsh does: bytes it uses internally become Meta (0x83), byte ^ 32. */
+    private static byte[] zshMetafy(String text) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (byte b : text.getBytes(StandardCharsets.UTF_8)) {
+            int c = b & 0xff;
+            if (c == 0 || (c >= 0x83 && c <= 0xa2)) {
+                out.write(0x83);
+                out.write(c ^ 32);
+            } else out.write(c);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (byte[] part : parts) out.write(part, 0, part.length);
+        return out.toByteArray();
+    }
+
+    private static byte[] ascii(String text) {
+        return text.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    @Test
+    public void zshCommandsAreUnmetafiedAndDecodedAsUtf8() {
+        String raw =
+                new String(
+                        concat(ascii(": 1:0;echo "), zshMetafy("→ ß 日本"), ascii("\n")),
+                        StandardCharsets.ISO_8859_1);
+        List<InputFiles.Entry> entries = InputFiles.history(raw, "zsh");
+        assertEquals(1, entries.size());
+        assertEquals("echo → ß 日本", entries.get(0).command);
+        assertEquals(raw.length(), entries.get(0).end);
+        // Without metafication, like in bash history, a 0x83 byte stays as it is.
+        assertEquals("a\ufffdb", InputFiles.decodeCommand("a\u0083b", false));
+    }
+
+    @Test
+    public void deletingHistoryKeepsAllOtherBytes() throws Exception {
+        Path dir = Files.createTempDirectory("input-history-test");
+        java.io.File zsh = dir.resolve(".zsh_history").toFile();
+        java.io.File bash = dir.resolve(".bash_history").toFile();
+        try {
+            byte[] zshKept = concat(ascii(": 1:0;echo "), zshMetafy("→ ß"), ascii("\n"));
+            byte[] zshOriginal = concat(zshKept, ascii(": 2:0;echo "), zshMetafy("日本"), ascii("\n"));
+            Files.write(zsh.toPath(), zshOriginal);
+            String text = InputFiles.readRaw(zsh);
+            List<InputFiles.Entry> entries = InputFiles.history(text, "zsh");
+            assertEquals("echo 日本", entries.get(1).command);
+            InputFiles.replaceRaw(zsh, InputFiles.deleteHistory(text, entries.get(1)), true);
+            assertArrayEquals(zshKept, Files.readAllBytes(zsh.toPath()));
+            assertArrayEquals(zshOriginal, Files.readAllBytes(dir.resolve(".zsh_history.bak")));
+
+            // Latin-1 bytes, which are not valid UTF-8, in another entry of bash history.
+            byte[] bashKept = concat(ascii("#1\necho caf"), new byte[] {(byte) 0xe9}, ascii("\n"));
+            Files.write(bash.toPath(), concat(bashKept, ascii("#2\necho two\n")));
+            text = InputFiles.readRaw(bash);
+            entries = InputFiles.history(text, "bash");
+            assertEquals(2, entries.size());
+            assertEquals("echo caf\ufffd", entries.get(0).command);
+            assertEquals("echo two", entries.get(1).command);
+            InputFiles.replaceRaw(bash, InputFiles.deleteHistory(text, entries.get(1)), false);
+            assertArrayEquals(bashKept, Files.readAllBytes(bash.toPath()));
+        } finally {
+            Files.deleteIfExists(zsh.toPath());
+            Files.deleteIfExists(dir.resolve(".zsh_history.bak"));
+            Files.deleteIfExists(bash.toPath());
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    public void keyboardLayoutUsesTheAppDefaultsForUnsetOrEmptyValues() throws Exception {
+        String[] defaults = {
+            TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS,
+            TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE
+        };
+        assertArrayEquals(defaults, InputFiles.keyboardLayout(""));
+        assertArrayEquals(defaults, InputFiles.keyboardLayout("# none\nextra-keys =\nextra-keys-style=\n"));
+        assertArrayEquals(
+                new String[] {"[['A']]", "all"},
+                InputFiles.keyboardLayout("extra-keys = [['A']]\nextra-keys-style: all\n"));
     }
 
     @Test

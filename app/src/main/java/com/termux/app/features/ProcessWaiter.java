@@ -30,4 +30,29 @@ final class ProcessWaiter {
         }
     }
 
+    /**
+     * Wait at most {@code timeoutMillis} in all for {@code threads} to finish, and return whether
+     * all finished. Used for the threads reading the output of a process, which a background
+     * child of the process can keep open after the process exited or was killed.
+     */
+    static boolean join(long timeoutMillis, @NonNull Thread... threads) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        for (Thread thread : threads) {
+            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            // join(0) would wait forever.
+            if (remainingMillis > 0) thread.join(remainingMillis);
+        }
+        for (Thread thread : threads)
+            if (thread.isAlive()) return false;
+        return true;
+    }
+
+    /** Kill {@code process}, with SIGKILL where the API exists, since it may ignore SIGTERM. */
+    static void destroy(@NonNull Process process) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+            process.destroyForcibly();
+        else
+            process.destroy();
+    }
+
 }

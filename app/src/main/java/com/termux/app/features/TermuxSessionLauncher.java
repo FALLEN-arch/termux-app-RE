@@ -8,6 +8,7 @@ import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
+import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -75,6 +76,26 @@ public final class TermuxSessionLauncher {
         TerminalSession session = activity.getCurrentSession();
         if (session == null || !session.isRunning()) return false;
         session.write(text);
+        return true;
+    }
+
+    /**
+     * Paste {@code text} into the current session like the clipboard is pasted: newlines become
+     * carriage returns, and bracketed paste is used if the program asked for it, so a shell
+     * inserts multi-line text without running its lines. With {@code run}, a carriage return
+     * follows to run it.
+     *
+     * @return Whether there was a running session to paste into.
+     */
+    public static boolean pasteTextToCurrentSession(@NonNull TermuxActivity activity, @NonNull String text,
+                                                    boolean run) {
+        TerminalSession session = activity.getCurrentSession();
+        if (session == null || !session.isRunning()) return false;
+        TerminalEmulator emulator = session.getEmulator();
+        // The emulator exists once the session was shown, which a current session has been.
+        if (emulator == null) return false;
+        emulator.paste(text);
+        if (run) session.write("\r");
         return true;
     }
 
