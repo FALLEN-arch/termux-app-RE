@@ -137,6 +137,8 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         }
 
         TerminalView secondaryView = getOrCreateSecondaryView();
+        // The window background is the one of the focused session, so each pane paints its own.
+        primaryView.setDrawTerminalBackgroundColor(true);
         if (focusNewPane) {
             // The current session stays in the first pane, shown by the secondary view, and the
             // new session is shown in the second pane by the primary view that has the focus.
@@ -162,6 +164,9 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     public void unsplit() {
         if (!mLayout.isSplit()) return;
         if (mSecondaryView != null) mSecondaryView.attachSession(null);
+        // The window background is the one of the session of the primary view again.
+        TerminalView primaryView = getPrimaryView();
+        if (primaryView != null) primaryView.setDrawTerminalBackgroundColor(false);
         removeRendererSyncListener();
         mLayout.unsplit();
         mLayout.setPrimaryPane(0);
@@ -467,6 +472,8 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             SplitPaneViewClient client = new SplitPaneViewClient(mActivity, this);
             client.setView(mSecondaryView);
             mSecondaryView.setTerminalViewClient(client);
+            // The window background is the one of the session of the primary view.
+            mSecondaryView.setDrawTerminalBackgroundColor(true);
         }
         TerminalView primaryView = getPrimaryView();
         if (primaryView != null && primaryView.mRenderer != null) mSecondaryView.setRenderer(primaryView.mRenderer);

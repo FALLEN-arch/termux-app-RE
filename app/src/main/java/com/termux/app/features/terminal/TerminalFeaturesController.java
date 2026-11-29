@@ -81,6 +81,14 @@ public final class TerminalFeaturesController {
         return mSplitScreenController.onSetCurrentSession(session);
     }
 
+    /**
+     * Called when the activity starts, after the terminal view was refreshed. The features did not
+     * get the changes of the output while the activity was not visible.
+     */
+    public void onStart() {
+        mSearchController.onStart();
+    }
+
     /** Called when sessions were added, removed or renamed. */
     public void onSessionsChanged() {
         mSplitScreenController.onSessionsChanged();

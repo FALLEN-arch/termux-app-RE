@@ -187,6 +187,17 @@ public final class TerminalSearchController implements TerminalSearchHighlighter
         scheduleRepeatSearch();
     }
 
+    /**
+     * Should be called when the activity starts. The output may have changed while the activity was
+     * not visible, which {@link #onTextChanged(TerminalSession)} is not called for, so the matches
+     * may be stale even if the buffer and the number of columns are the same.
+     */
+    public void onStart() {
+        if (!mOpen) return;
+        // Search right away, instead of showing the stale matches until a delayed search finishes.
+        startSearch(true);
+    }
+
     /** Should be called when the terminal view the search applies to may have changed, like in split screen. */
     public void onTerminalViewChanged() {
         if (!mOpen) return;

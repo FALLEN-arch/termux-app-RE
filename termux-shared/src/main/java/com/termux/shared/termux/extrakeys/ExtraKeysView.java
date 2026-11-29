@@ -395,8 +395,16 @@ public final class ExtraKeysView extends GridLayout {
         if (extraKeysInfo == null)
             return;
 
-        for(SpecialButtonState state : mSpecialButtons.values())
+        // The keys are replaced, so a key held now must not keep repeating or showing its popup.
+        stopScheduledExecutors();
+        dismissPopup();
+
+        for(SpecialButtonState state : mSpecialButtons.values()) {
             state.buttons = new ArrayList<>();
+            // Created again below if still a key, otherwise a locked button must not stay applied
+            // without a key that shows it.
+            state.setIsCreated(false);
+        }
 
         removeAllViews();
 
@@ -431,7 +439,7 @@ public final class ExtraKeysView extends GridLayout {
                 button.setOnTouchListener((view, event) -> {
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN:
-                            view.setBackgroundColor(mButtonActiveBackgroundColor);
+                            setKeyPressed(button, buttonInfo, true);
                             // Start long press scheduled executors which will be stopped in next MotionEvent
                             startScheduledExecutors(view, buttonInfo, button);
                             return true;
@@ -441,23 +449,25 @@ public final class ExtraKeysView extends GridLayout {
                                 // Show popup on swipe up
                                 if (mPopupWindow == null && event.getY() < 0) {
                                     stopScheduledExecutors();
-                                    view.setBackgroundColor(getRestingBackgroundColor(buttonInfo));
+                                    setKeyPressed(button, buttonInfo, false);
                                     showPopup(view, buttonInfo.getPopup());
                                 }
                                 if (mPopupWindow != null && event.getY() > 0) {
-                                    view.setBackgroundColor(mButtonActiveBackgroundColor);
+                                    setKeyPressed(button, buttonInfo, true);
                                     dismissPopup();
                                 }
                             }
                             return true;
 
                         case MotionEvent.ACTION_CANCEL:
-                            view.setBackgroundColor(getRestingBackgroundColor(buttonInfo));
+                            setKeyPressed(button, buttonInfo, false);
                             stopScheduledExecutors();
+                            // Otherwise the next key released would be taken for a swipe to the popup.
+                            dismissPopup();
                             return true;
 
                         case MotionEvent.ACTION_UP:
-                            view.setBackgroundColor(getRestingBackgroundColor(buttonInfo));
+                            setKeyPressed(button, buttonInfo, false);
                             stopScheduledExecutors();
                             // If ACTION_UP up was not from a repetitive key or was with a key with a popup button
                             if (mLongPressCount == 0 || mPopupWindow != null) {
@@ -589,8 +599,9 @@ public final class ExtraKeysView extends GridLayout {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        // Do not keep repeating a key if the view is detached while the key is held.
+        // Do not keep repeating a key or showing its popup if the view is detached while the key is held.
         stopScheduledExecutors();
+        dismissPopup();
     }
 
     public class SpecialButtonsLongHoldRunnable implements Runnable {
@@ -619,8 +630,10 @@ public final class ExtraKeysView extends GridLayout {
             if (button == null) return;
         } else {
             button = new MaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
-            button.setTextColor(mButtonTextColor);
         }
+        // The popup key is shown pressed, so it has the label color that is readable on that, also
+        // for an active special button.
+        button.setTextColor(mButtonTextColor);
         button.setText(extraButton.getDisplay());
         button.setAllCaps(mButtonTextAllCaps);
         styleKey(button);
@@ -636,10 +649,13 @@ public final class ExtraKeysView extends GridLayout {
         mPopupWindow.showAsDropDown(view, 0, -2 * height);
     }
 
+    /** Dismiss the popup shown by a swipe up on a key, if shown. */
     public void dismissPopup() {
-        mPopupWindow.setContentView(null);
-        mPopupWindow.dismiss();
+        if (mPopupWindow == null) return;
+        PopupWindow popupWindow = mPopupWindow;
         mPopupWindow = null;
+        popupWindow.dismiss();
+        popupWindow.setContentView(null);
     }
 
 
@@ -661,7 +677,7 @@ public final class ExtraKeysView extends GridLayout {
         button.setCornerRadius(0);
         button.setElevation(0);
         button.setStateListAnimator(null);
-        button.setRippleColor(android.content.res.ColorStateList.valueOf((mButtonTextColor & 0x00FFFFFF) | 0x26000000));
+        button.setRippleColor(getKeyRippleColor());
         button.setBackgroundColor(mButtonBackgroundColor);
         if (mKeyTypeface != null) button.setTypeface(mKeyTypeface);
     }
@@ -676,13 +692,34 @@ public final class ExtraKeysView extends GridLayout {
         }
     }
 
+    /** The ripple of the keys, the same for the keys created by {@link #reload} and recolored by {@link #setTerminalColors}. */
+    @NonNull
+    private android.content.res.ColorStateList getKeyRippleColor() {
+        return android.content.res.ColorStateList.valueOf((mButtonTextColor & 0x00FFFFFF) | 0x26000000);
+    }
+
     /** The background of a key while it is not pressed: active special buttons stand out. */
     private int getRestingBackgroundColor(@NonNull ExtraKeyButton buttonInfo) {
-        if (isSpecialButton(buttonInfo)) {
-            SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonInfo.getKey()));
-            if (state != null && state.isActive) return mButtonToggledBackgroundColor;
-        }
-        return mButtonBackgroundColor;
+        return isActiveSpecialButton(buttonInfo) ? mButtonToggledBackgroundColor : mButtonBackgroundColor;
+    }
+
+    /** Whether {@code buttonInfo} is a special button, like CTRL, that is active. */
+    private boolean isActiveSpecialButton(@NonNull ExtraKeyButton buttonInfo) {
+        if (!isSpecialButton(buttonInfo)) return false;
+        SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonInfo.getKey()));
+        return state != null && state.isActive;
+    }
+
+    /**
+     * Show {@code button} of {@code buttonInfo} pressed, or in its resting colors, which show whether
+     * a special button is active. A pressed key always has the normal label color, since the label
+     * color of an active special button, like the background color of the terminal, may not be
+     * readable on the pressed background.
+     */
+    private void setKeyPressed(@NonNull MaterialButton button, @NonNull ExtraKeyButton buttonInfo, boolean pressed) {
+        boolean active = !pressed && isActiveSpecialButton(buttonInfo);
+        button.setBackgroundColor(pressed ? mButtonActiveBackgroundColor : getRestingBackgroundColor(buttonInfo));
+        button.setTextColor(active ? mButtonActiveTextColor : mButtonTextColor);
     }
 
     /** Get {@link #mButtonToggledBackgroundColor}. */
@@ -706,7 +743,7 @@ public final class ExtraKeysView extends GridLayout {
             if (child instanceof MaterialButton) {
                 MaterialButton button = (MaterialButton) child;
                 button.setTextColor(mButtonTextColor);
-                button.setRippleColor(android.content.res.ColorStateList.valueOf((mButtonTextColor & 0x00FFFFFF) | 0x33000000));
+                button.setRippleColor(getKeyRippleColor());
                 button.setBackgroundColor(mButtonBackgroundColor);
             }
         }
