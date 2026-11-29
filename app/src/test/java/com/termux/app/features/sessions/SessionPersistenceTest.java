@@ -40,6 +40,7 @@ public class SessionPersistenceTest {
         first.profileId = "p";
         first.workingDirectory = "/home/src";
         first.hasTranscript = true;
+        first.failsafe = true;
         snapshot.sessions.add(first);
         snapshot.sessions.add(new SessionSnapshot.Session("b2"));
 
@@ -56,11 +57,13 @@ public class SessionPersistenceTest {
         Assert.assertEquals("p", restored.profileId);
         Assert.assertEquals("/home/src", restored.workingDirectory);
         Assert.assertTrue(restored.hasTranscript);
+        Assert.assertTrue(restored.failsafe);
         SessionSnapshot.Session second = copy.sessions.get(1);
         Assert.assertNull(second.name);
         Assert.assertNull(second.profileId);
         Assert.assertEquals(Workspace.DEFAULT_ID, second.workspaceId);
         Assert.assertFalse(second.hasTranscript);
+        Assert.assertFalse(second.failsafe);
     }
 
     @Test
@@ -73,6 +76,8 @@ public class SessionPersistenceTest {
         Assert.assertNotNull(snapshot);
         Assert.assertEquals(1, snapshot.sessions.size());
         Assert.assertEquals("ok-1", snapshot.sessions.get(0).handle);
+        // Sessions saved before the failsafe flag was saved are restored as normal sessions.
+        Assert.assertFalse(snapshot.sessions.get(0).failsafe);
     }
 
     @Test

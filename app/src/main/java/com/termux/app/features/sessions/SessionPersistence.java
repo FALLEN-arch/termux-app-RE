@@ -48,7 +48,9 @@ import java.util.concurrent.TimeoutException;
  * process ended, like after it was killed by Android, the Exit notification action or a reboot.
  *
  * Processes can't be restored, so the sessions are recreated with the same names, workspaces,
- * pinning, profiles and working directories, and start new shells. If enabled, the transcript of
+ * pinning, profiles and working directories, and start new shells. Failsafe sessions are restored
+ * as failsafe sessions, so they don't run the startup commands they may have been opened to fix.
+ * If enabled, the transcript of
  * each session is saved too, capped to a number of lines, and shown as read-only history above
  * the first prompt of the restored session and in a viewer from the session menu.
  *
@@ -163,6 +165,7 @@ public final class SessionPersistence {
             saved.workspaceId = info.workspaceId;
             saved.pinned = info.pinned;
             saved.profileId = info.profileId;
+            saved.failsafe = termuxSession.getExecutionCommand().isFailsafe;
             String cwd = session.getCwd();
             saved.workingDirectory = cwd != null ? cwd : termuxSession.getExecutionCommand().workingDirectory;
 
@@ -288,11 +291,14 @@ public final class SessionPersistence {
         int restored = 0;
         for (SessionSnapshot.Session saved : snapshot.sessions) {
             if (restored >= MAX_SESSIONS) break;
-            TerminalProfile profile = ProfileStore.getProfile(context, saved.profileId);
             String workingDirectory = SessionStartup.resolveWorkingDirectory(saved.workingDirectory);
             if (workingDirectory == null) workingDirectory = TermuxConstants.TERMUX_HOME_DIR_PATH;
 
-            TermuxSession termuxSession = SessionStartup.createSession(context, service, profile, saved.name, workingDirectory, true);
+            // Failsafe sessions don't use profiles or startup automation, like when they were opened.
+            TermuxSession termuxSession = saved.failsafe ?
+                service.createTermuxSession(null, null, null, workingDirectory, true, saved.name) :
+                SessionStartup.createSession(context, service, ProfileStore.getProfile(context, saved.profileId),
+                    saved.name, workingDirectory, true);
             if (termuxSession == null) continue;
             restored++;
 

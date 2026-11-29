@@ -26,6 +26,11 @@ public final class SessionSnapshot {
         @Nullable public String workingDirectory;
         /** If a transcript was saved for the session. */
         public boolean hasTranscript;
+        /**
+         * If it is a failsafe session, which is restored as a failsafe session, without profile
+         * and startup automation.
+         */
+        public boolean failsafe;
 
         public Session(@NonNull String handle) {
             this.handle = handle;
@@ -50,6 +55,7 @@ public final class SessionSnapshot {
             if (session.name != null) object.put("name", session.name);
             if (session.profileId != null) object.put("profile", session.profileId);
             if (session.workingDirectory != null) object.put("cwd", session.workingDirectory);
+            if (session.failsafe) object.put("failsafe", true);
             array.put(object);
         }
         JSONObject root = new JSONObject().put("version", VERSION).put("time", time).put("sessions", array);
@@ -82,6 +88,7 @@ public final class SessionSnapshot {
                 session.profileId = optString(object, "profile");
                 session.workingDirectory = optString(object, "cwd");
                 session.hasTranscript = object.optBoolean("transcript", false);
+                session.failsafe = object.optBoolean("failsafe", false);
                 snapshot.sessions.add(session);
             }
             return snapshot;
