@@ -3,6 +3,7 @@ package com.termux.app.features.files;
 import android.app.Dialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
@@ -157,7 +158,8 @@ final class FileActions {
                                 while (size < current.length && (n = in.read(current, size, current.length - size)) > 0) size += n;
                                 if (!Arrays.equals(data, Arrays.copyOf(current, size))) throw new IOException("File changed; reopen before saving");
                             }
-                            try (FileOutputStream out = new FileOutputStream(Os.open(file.getPath(), OsConstants.O_WRONLY | OsConstants.O_TRUNC | OsConstants.O_NOFOLLOW, 0))) { out.write(editor.getText().toString().getBytes(StandardCharsets.UTF_8)); }
+                            try (Descriptor fd = new Descriptor(file, OsConstants.O_WRONLY | OsConstants.O_TRUNC | OsConstants.O_NOFOLLOW, 0);
+                                 FileOutputStream out = new FileOutputStream(fd.fd)) { out.write(editor.getText().toString().getBytes(StandardCharsets.UTF_8)); }
                         }))).show();
             });
         }, false);
@@ -221,6 +223,20 @@ final class FileActions {
 
     private static void check(AtomicBoolean cancel) throws IOException { if (cancel.get()) throw new IOException("Cancelled"); }
 
+    /**
+     * A descriptor from {@link Os#open}, closed with the try block. On Android, a stream made from a
+     * {@link FileDescriptor} does not own it, so closing the stream leaves the descriptor open.
+     */
+    private static final class Descriptor implements Closeable {
+        final FileDescriptor fd;
+
+        Descriptor(File file, int flags, int mode) throws ErrnoException { fd = Os.open(file.getPath(), flags, mode); }
+
+        @Override public void close() throws IOException {
+            try { Os.close(fd); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+        }
+    }
+
     private static void remove(File file, AtomicBoolean cancel) throws Exception {
         check(cancel);
         if (FileUtils.directoryFileExists(file.getPath(), false)) {
@@ -241,8 +257,9 @@ final class FileActions {
             for (File child : children) copy(child, new File(target, child.getName()), cancel);
             Os.chmod(target.getPath(), Os.lstat(source.getPath()).st_mode & 07777);
         } else if (FileUtils.regularFileExists(source.getPath(), false)) {
-            try (InputStream in = new FileInputStream(Os.open(source.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0));
-                 OutputStream out = new FileOutputStream(Os.open(target.getPath(), OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL, 0600))) {
+            try (Descriptor inFd = new Descriptor(source, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
+                 Descriptor outFd = new Descriptor(target, OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL, 0600);
+                 InputStream in = new FileInputStream(inFd.fd); OutputStream out = new FileOutputStream(outFd.fd)) {
                 byte[] buffer = new byte[65536]; int n;
                 while ((n = in.read(buffer)) != -1) { check(cancel); out.write(buffer, 0, n); }
                 Os.chmod(target.getPath(), Os.lstat(source.getPath()).st_mode & 07777);
