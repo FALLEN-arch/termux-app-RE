@@ -52,7 +52,7 @@ final class RepositoryStore {
     @NonNull
     static File setEnabled(@NonNull AptSourceEntry source, boolean enabled) throws IOException {
         List<String> lines = readLines(source.file);
-        if (source.line < 0 || source.line >= lines.size()) throw new IOException("Source file changed; reload and try again");
+        checkUnchanged(lines, source);
         AptSourceParser.setEnabled(lines, source.line, enabled);
         return writeLines(source.file, lines);
     }
@@ -60,10 +60,27 @@ final class RepositoryStore {
     @NonNull
     static File remove(@NonNull AptSourceEntry source) throws IOException {
         List<String> lines = readLines(source.file);
-        if (source.line < 0 || source.line >= lines.size()) throw new IOException("Source file changed; reload and try again");
-        if (AptSourceParser.parse(lines.get(source.line)) == null) throw new IOException("Source file changed; reload and try again");
+        checkUnchanged(lines, source);
         lines.remove(source.line);
         return writeLines(source.file, lines);
+    }
+
+    /** The file was edited since it was loaded, for example by hand or by termux-change-repo. */
+    static final class SourceChangedException extends IOException {
+        SourceChangedException() {
+            super("Source file changed; reload and try again");
+        }
+    }
+
+    /**
+     * The line the screen remembered must still hold the same source in the same state. Otherwise
+     * the file was edited meanwhile, and the line number may now point to a different repository.
+     */
+    private static void checkUnchanged(@NonNull List<String> lines, @NonNull AptSourceEntry source) throws IOException {
+        if (source.line < 0 || source.line >= lines.size()) throw new SourceChangedException();
+        AptSourceParser.ParsedSource parsed = AptSourceParser.parse(lines.get(source.line));
+        if (parsed == null || parsed.enabled != source.enabled || !parsed.declaration.equals(source.declaration))
+            throw new SourceChangedException();
     }
 
     @NonNull
@@ -141,13 +158,24 @@ final class RepositoryStore {
     static void selectMirror(@NonNull File prefixEtc, @NonNull MirrorOption option) throws Exception {
         File termuxEtc = new File(prefixEtc, "termux");
         File chosen = new File(termuxEtc, "chosen_mirrors");
-        if (chosen.exists() && !chosen.isDirectory() || !chosen.exists()) {
-            if (chosen.exists() && !isSymlink(chosen)) throw new IOException("chosen_mirrors is not a symbolic link");
-        } else {
-            throw new IOException("chosen_mirrors is a real directory; use termux-change-repo to repair it");
-        }
-        if (isSymlink(chosen) && !chosen.delete()) throw new IOException("Cannot replace chosen_mirrors");
+        boolean link = isSymlink(chosen);
+        String problem = chosenMirrorsProblem(link, chosen.isDirectory(), chosen.exists());
+        if (problem != null) throw new IOException(problem);
+        if (link && !chosen.delete()) throw new IOException("Cannot replace chosen_mirrors");
         Os.symlink(option.target.getAbsolutePath(), chosen.getAbsolutePath());
+    }
+
+    /**
+     * Why chosen_mirrors cannot be replaced by a link to another mirror, or null if it can. The link
+     * test comes first: {@code directory} and {@code exists} follow links, and termux-change-repo
+     * links chosen_mirrors to a mirror group directory.
+     */
+    @Nullable
+    static String chosenMirrorsProblem(boolean link, boolean directory, boolean exists) {
+        if (link) return null;
+        if (directory) return "chosen_mirrors is a real directory; use termux-change-repo to repair it";
+        if (exists) return "chosen_mirrors is not a symbolic link";
+        return null;
     }
 
     private static boolean isSymlink(@NonNull File file) {

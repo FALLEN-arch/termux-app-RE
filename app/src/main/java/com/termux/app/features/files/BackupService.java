@@ -3,6 +3,10 @@ package com.termux.app.features.files;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import androidx.core.app.NotificationCompat;
 import com.termux.R;
 import com.termux.shared.termux.TermuxConstants;
@@ -34,20 +38,32 @@ public final class BackupService extends Service {
                 roots.put("home", new File(TermuxConstants.TERMUX_HOME_DIR_PATH));
                 roots.put("usr", new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH));
                 roots.put("settings", new File(getApplicationInfo().dataDir, "shared_prefs"));
+                String action = intent.getAction();
+                String cancelMessage = "restore".equals(action) ? "Cancelled; completed changes remain" : "Cancelled";
                 BackupArchive archive = new BackupArchive(roots, path -> {
-                    if (cancelled.get()) throw new IOException("Cancelled; completed changes remain");
+                    if (cancelled.get()) throw new IOException(cancelMessage);
                     if (System.currentTimeMillis() - lastUpdate > 300) {
                         status = path; lastUpdate = System.currentTimeMillis(); manager.notify(ID, notification());
                     }
                 });
-                String action = intent.getAction();
                 if ("backup".equals(action)) {
-                    try (OutputStream out = getContentResolver().openOutputStream(intent.getData(), "wt")) {
-                        if (out == null) throw new IOException("Cannot open document");
-                        archive.write(out, intent.getBooleanExtra("home", true), intent.getBooleanExtra("prefix", false),
-                            intent.getBooleanExtra("caches", true), getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+                    boolean home = intent.getBooleanExtra("home", true), prefix = intent.getBooleanExtra("prefix", false),
+                        caches = intent.getBooleanExtra("caches", true);
+                    boolean opened = false;
+                    try {
+                        archive.check(home, prefix, caches);
+                        try (OutputStream out = getContentResolver().openOutputStream(intent.getData(), "wt")) {
+                            if (out == null) throw new IOException("Cannot open document");
+                            opened = true;
+                            archive.write(out, home, prefix, caches, getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+                        }
+                    } catch (Exception e) {
+                        status = failedBackup(intent.getData(), opened, e);
+                        return;
                     }
-                    status = "Backup complete";
+                    int skipped = archive.skippedFolders();
+                    status = skipped == 0 ? getString(R.string.feature_files_backup_complete) : getResources()
+                        .getQuantityString(R.plurals.feature_files_backup_complete_skipped, skipped, skipped);
                 } else if ("inspect".equals(action)) {
                     try (InputStream in = getContentResolver().openInputStream(intent.getData()); OutputStream out = new FileOutputStream(staged)) {
                         if (in == null) throw new IOException("Cannot open document");
@@ -79,6 +95,32 @@ public final class BackupService extends Service {
         }, "files-backup").start();
         return START_NOT_STICKY;
     }
+    /**
+     * Deletes the archive a failed backup leaves at the chosen location under the normal name, so it
+     * cannot be mistaken for a complete backup, and says what happened. A document that was not opened
+     * yet is deleted only while it is empty, as the picker can also choose an existing file.
+     */
+    private String failedBackup(Uri document, boolean opened, Exception error) {
+        String reason = error.getMessage() != null ? error.getMessage() : error.toString();
+        boolean partial = opened || isEmpty(document);
+        if (!partial) return getString(R.string.feature_files_backup_failed, reason);
+        boolean deleted;
+        try {
+            deleted = DocumentsContract.deleteDocument(getContentResolver(), document);
+        } catch (Exception e) {
+            deleted = false;
+        }
+        return getString(deleted ? R.string.feature_files_backup_failed_deleted : R.string.feature_files_backup_failed_kept, reason);
+    }
+
+    private boolean isEmpty(Uri document) {
+        try (Cursor cursor = getContentResolver().query(document, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() && !cursor.isNull(0) && cursor.getLong(0) == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, BackupActivity.class),
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

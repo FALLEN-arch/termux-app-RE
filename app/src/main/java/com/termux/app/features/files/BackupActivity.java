@@ -1,5 +1,6 @@
 package com.termux.app.features.files;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -7,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import com.google.android.material.button.MaterialButton;
@@ -62,10 +64,10 @@ public final class BackupActivity extends AppCompatActivity {
         backup.setOnClickListener(v -> {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/gzip")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "termux-re-backup.tre.gz");
-            startActivityForResult(intent, 1);
+            pick(intent, 1);
         });
         restore.setOnClickListener(v ->
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 2));
+            pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 2));
         apply.setOnClickListener(v -> new MaterialAlertDialogBuilder(this)
             .setTitle(R.string.feature_files_backup_confirm_title)
             .setMessage(getString(R.string.feature_files_backup_confirm_message, BackupService.inspection))
@@ -78,6 +80,15 @@ public final class BackupActivity extends AppCompatActivity {
     public boolean onSupportNavigateUp() {
         onBackPressed();
         return true;
+    }
+
+    /** Opens the system document picker; some devices have it disabled or removed. */
+    private void pick(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.feature_files_backup_no_picker, Toast.LENGTH_LONG).show();
+        }
     }
 
     protected void onResume() { super.onResume(); handler.post(update); }
