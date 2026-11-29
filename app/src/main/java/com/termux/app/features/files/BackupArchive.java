@@ -65,6 +65,9 @@ final class BackupArchive {
     private final Map<String, File> roots;
     private final Progress progress;
     private final Disk disk;
+    /** The most a backup may hold. Tests lower them. */
+    int maxEntries = 100000;
+    long maxBytes = 20L * 1024 * 1024 * 1024;
     private long writtenBytes;
     private int writtenEntries;
     private int skippedFolders;
@@ -74,37 +77,52 @@ final class BackupArchive {
     /** The cache folders whose contents the last backup left out. */
     int skippedFolders() { return skippedFolders; }
 
+    /**
+     * Walks what {@link #write} would store without reading any file, so a backup over the limits
+     * fails before the output is opened. Write checks the limits again, as files can grow meanwhile.
+     */
+    void check(boolean home, boolean prefix, boolean caches) throws Exception {
+        walk(null, home, prefix, caches);
+    }
+
     void write(OutputStream stream, boolean home, boolean prefix, boolean caches, String appVersion) throws Exception {
-        writtenBytes = 0; writtenEntries = 0; skippedFolders = 0;
         try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(stream))) {
             out.writeUTF(MAGIC); out.writeInt(VERSION); out.writeUTF("com.termux.re"); out.writeUTF(appVersion);
             out.writeUTF("settings," + (home ? "home" : "home/.termux") + (prefix ? ",usr" : ""));
-            for (Map.Entry<String, File> root : roots.entrySet()) {
-                if (root.getKey().equals("usr") && !prefix) continue;
-                File[] children = root.getValue().listFiles();
-                if (children == null) continue;
-                for (File file : children) {
-                    if (root.getKey().equals("home") && !home && !file.getName().equals(".termux")) continue;
-                    add(out, file, root.getKey() + "/" + file.getName(), caches);
-                }
-            }
+            walk(out, home, prefix, caches);
             out.writeUTF(""); // Mandatory terminator distinguishes truncated archives.
         }
     }
-    private void add(DataOutputStream out, File file, String path, boolean caches) throws Exception {
+    /** Adds the selected entries to {@code out}, or only counts them if it is null. */
+    private void walk(@Nullable DataOutputStream out, boolean home, boolean prefix, boolean caches) throws Exception {
+        writtenBytes = 0; writtenEntries = 0; skippedFolders = 0;
+        for (Map.Entry<String, File> root : roots.entrySet()) {
+            if (root.getKey().equals("usr") && !prefix) continue;
+            File[] children = root.getValue().listFiles();
+            if (children == null) continue;
+            for (File file : children) {
+                if (root.getKey().equals("home") && !home && !file.getName().equals(".termux")) continue;
+                add(out, file, root.getKey() + "/" + file.getName(), caches);
+            }
+        }
+    }
+    private void add(@Nullable DataOutputStream out, File file, String path, boolean caches) throws Exception {
         progress.update(path);
         Node node = disk.lstat(file.getPath());
         if (node == null) throw new FileNotFoundException(file.getPath());
         if (node.type == FileRules.OTHER) return; // Sockets, devices and FIFOs are not portable backup data.
         if (node.type == FileRules.FILE) writtenBytes += node.size;
-        if (++writtenEntries > 100000 || writtenBytes < 0 || writtenBytes > 20L * 1024 * 1024 * 1024)
+        if (++writtenEntries > maxEntries || writtenBytes < 0 || writtenBytes > maxBytes)
             throw new IOException("Backup exceeds the 100,000 entry or 20 GiB limit");
-        out.writeUTF(FileRules.archivePath(path)); out.writeByte(node.type);
-        out.writeInt(node.mode); out.writeLong(node.mtime);
-        if (node.type == FileRules.LINK) out.writeUTF(disk.readlink(file.getPath()));
-        if (node.type == FileRules.FILE) {
-            out.writeLong(node.size);
-            try (InputStream in = new FileInputStream(file)) { transfer(in, out, node.size, path); }
+        FileRules.archivePath(path);
+        if (out != null) {
+            out.writeUTF(path); out.writeByte(node.type);
+            out.writeInt(node.mode); out.writeLong(node.mtime);
+            if (node.type == FileRules.LINK) out.writeUTF(disk.readlink(file.getPath()));
+            if (node.type == FileRules.FILE) {
+                out.writeLong(node.size);
+                try (InputStream in = new FileInputStream(file)) { transfer(in, out, node.size, path); }
+            }
         }
         if (node.type == FileRules.DIRECTORY) {
             if (FileRules.skipContents(path, caches)) { skippedFolders++; return; }

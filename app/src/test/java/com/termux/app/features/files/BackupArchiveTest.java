@@ -160,6 +160,32 @@ public class BackupArchiveTest {
         assertEquals(0, archive.skippedFolders());
     }
 
+    @Test public void limitsFailInThePrePass() throws Exception {
+        Map<String, File> roots = roots("limits");
+        write(new File(roots.get("home"), "a"), "12345");
+        write(new File(roots.get("home"), "b"), "67890");
+        write(new File(roots.get("home"), ".cache/c"), "skipped");
+        BackupArchive archive = new BackupArchive(roots, p -> {}, new HostDisk());
+        archive.maxBytes = 10;
+        archive.maxEntries = 3;
+        archive.check(true, false, true);
+        assertEquals(1, archive.skippedFolders());
+        archive.maxBytes = 9;
+        try { archive.check(true, false, true); fail("Bytes over the limit"); } catch (IOException expected) {}
+        archive.maxBytes = 10;
+        archive.maxEntries = 2;
+        try { archive.check(true, false, true); fail("Entries over the limit"); } catch (IOException expected) {}
+        // Without reading: a file that cannot be opened does not stop the pre-pass.
+        archive.maxEntries = 3;
+        File locked = new File(roots.get("home"), "a");
+        assertTrue(locked.setReadable(false, false));
+        try {
+            archive.check(true, false, true);
+        } finally {
+            assertTrue(locked.setReadable(true, true));
+        }
+    }
+
     @Test public void cacheRuleAppliesToFoldersOnly() throws Exception {
         Map<String, File> roots = roots("file");
         write(new File(roots.get("home"), ".cache"), "a file, not a folder");
