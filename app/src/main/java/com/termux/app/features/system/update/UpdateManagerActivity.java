@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.method.LinkMovementMethod;
 import android.view.LayoutInflater;
@@ -60,8 +61,12 @@ public class UpdateManagerActivity extends AppCompatActivity implements UpdateMa
     /** Start downloading the latest release once the releases are loaded, see {@link #startAndDownload}. */
     private static final String EXTRA_DOWNLOAD = "com.termux.app.features.system.update.EXTRA_DOWNLOAD";
 
-    /** Set when the activity was opened to download the update right away. */
-    private boolean mDownloadWhenReady;
+    /**
+     * When the activity was opened to download the update right away, in
+     * {@link SystemClock#elapsedRealtime()}, or 0. The request is only acted on after a check of
+     * the releases that finished after this time, see {@link UpdateRequestPolicy}.
+     */
+    private long mDownloadRequestTime;
 
     /** Open the update manager. */
     public static void start(@NonNull Context context) {
@@ -112,15 +117,20 @@ public class UpdateManagerActivity extends AppCompatActivity implements UpdateMa
         mPrimary.setOnClickListener(v -> onPrimaryClicked());
 
         // Only once, not again when the activity is recreated.
-        mDownloadWhenReady = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_DOWNLOAD, false);
+        if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_DOWNLOAD, false))
+            mDownloadRequestTime = SystemClock.elapsedRealtime();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
         mManager.addListener(this);
-        // A fresh check on open, unless a download or install is going on.
-        if (!mManager.isBusy() && (mManager.getReleases().isEmpty() || mManager.getState() == UpdateManager.State.IDLE))
+        // A fresh check on open if the releases are not known or old, or the popup asked to
+        // download the update, unless a download or install is going on. Not while coming back
+        // from the settings to allow installs, which then starts the download in onResume().
+        if (!mWaitingForInstallPermission && UpdateRequestPolicy.shouldCheckOnOpen(mManager.getState(), mManager.isBusy(),
+            mManager.getReleases().isEmpty(), mManager.getLastCheckTime(), SystemClock.elapsedRealtime(),
+            mDownloadRequestTime != 0))
             mManager.check();
         startDownloadFromPopupIfReady();
         render();
@@ -155,19 +165,29 @@ public class UpdateManagerActivity extends AppCompatActivity implements UpdateMa
     }
 
     /**
-     * When opened from the update popup, download the update as soon as the releases are loaded,
-     * or install it if it was already downloaded.
+     * When opened from the update popup, download the update once the releases were checked again,
+     * or install it if it was already downloaded. An older list could have a release that is no
+     * newer than the installed one anymore, or miss the newest.
      */
     private void startDownloadFromPopupIfReady() {
-        if (!mDownloadWhenReady) return;
+        if (mDownloadRequestTime == 0) return;
         UpdateManager.State state = mManager.getState();
-        if (state == UpdateManager.State.READY || state == UpdateManager.State.DOWNLOADED) {
-            mDownloadWhenReady = false;
-            // An earlier download that was not verified is not installed without a tap on Install.
-            boolean unverified = state == UpdateManager.State.DOWNLOADED && !mManager.isChecksumVerified();
-            if (mManager.isUpdateAvailable() && !unverified) onPrimaryClicked();
-        } else if (state == UpdateManager.State.CHECK_FAILED) {
-            mDownloadWhenReady = false;
+        switch (UpdateRequestPolicy.onStateChanged(state, mManager.getLastCheckTime(), mDownloadRequestTime)) {
+            case WAIT:
+                return;
+            case PROCEED: {
+                mDownloadRequestTime = 0;
+                // An earlier download that was not verified is not installed without a tap on Install.
+                boolean unverified = state == UpdateManager.State.DOWNLOADED && !mManager.isChecksumVerified();
+                if (mManager.isUpdateAvailable() && !unverified) onPrimaryClicked();
+                return;
+            }
+            case INSTALL_WHEN_DOWNLOADED:
+                mDownloadRequestTime = 0;
+                mInstallWhenDownloaded = true;
+                return;
+            default:
+                mDownloadRequestTime = 0;
         }
     }
 

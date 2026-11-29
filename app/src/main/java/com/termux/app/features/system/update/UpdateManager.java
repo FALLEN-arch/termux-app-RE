@@ -111,6 +111,8 @@ public final class UpdateManager {
     /** Whether the SHA-256 of {@link #mApk} was compared with the one of the release. */
     private boolean mChecksumVerified;
     @Nullable private Intent mConfirmIntent;
+    /** When the releases were last fetched, in {@link SystemClock#elapsedRealtime()}, or 0 if never. */
+    private long mLastCheckTime;
     private final AtomicBoolean mCancelled = new AtomicBoolean(false);
     @Nullable private volatile HttpURLConnection mConnection;
 
@@ -145,6 +147,8 @@ public final class UpdateManager {
     public long getTotalBytes() { return mTotalBytes; }
     @Nullable public File getApk() { return mApk; }
     public boolean isChecksumVerified() { return mChecksumVerified; }
+    /** When the releases were last fetched successfully, in {@link SystemClock#elapsedRealtime()}, or 0 if never. */
+    public long getLastCheckTime() { return mLastCheckTime; }
 
     /** The newest release, or {@code null} if the releases are not known or there is none. */
     @Nullable
@@ -201,6 +205,7 @@ public final class UpdateManager {
             mHandler.post(() -> {
                 if (result != null) {
                     mReleases = result;
+                    mLastCheckTime = SystemClock.elapsedRealtime();
                     mErrorKind = null;
                     mErrorDetail = null;
                     deleteOldDownloads();
