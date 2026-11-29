@@ -103,4 +103,5 @@
     <string name="feature_files_backup_confirm_title">Replace matching files?</string>
     <string name="feature_files_backup_confirm_message">%1$s\n\nExisting files with matching paths will be replaced. Other files remain. This may change settings and installed packages. Restore is not atomic; cancellation leaves completed changes. Stop terminal commands first. Restart Termux after restoring.</string>
     <string name="feature_files_backup_restore">Restore</string>
+    <string name="feature_files_backup_no_picker">No app is available to choose where the archive is saved or read from. Turn on the system Files app, or install a file manager, and try again.</string>
 </resources>
