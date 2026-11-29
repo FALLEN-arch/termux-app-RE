@@ -110,6 +110,10 @@ public final class TerminalView extends View {
 
     final Scroller mScroller;
 
+    /** The runnable that scrolls the view for the running fling of {@link #mScroller}, or {@code null}. */
+    @Nullable
+    private Runnable mFlingRunnable;
+
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
 
@@ -237,32 +241,41 @@ public final class TerminalView extends View {
                 // Do not start scrolling until last fling has been taken care of:
                 if (!mScroller.isFinished()) return true;
 
-                final boolean mouseTrackingAtStartOfFling = mEmulator.isMouseTrackingActive();
+                final TerminalEmulator emulator = mEmulator;
+                final boolean mouseTrackingAtStartOfFling = emulator.isMouseTrackingActive();
                 float SCALE = 0.25f;
                 if (mouseTrackingAtStartOfFling) {
-                    mScroller.fling(0, 0, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.mRows / 2, mEmulator.mRows / 2);
+                    mScroller.fling(0, 0, 0, -(int) (velocityY * SCALE), 0, 0, -emulator.mRows / 2, emulator.mRows / 2);
                 } else {
-                    mScroller.fling(0, mTopRow, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.getScreen().getActiveTranscriptRows(), 0);
+                    mScroller.fling(0, mTopRow, 0, -(int) (velocityY * SCALE), 0, 0, -emulator.getScreen().getActiveTranscriptRows(), 0);
                 }
 
-                post(new Runnable() {
+                mFlingRunnable = new Runnable() {
                     private int mLastY = 0;
 
                     @Override
                     public void run() {
-                        if (mouseTrackingAtStartOfFling != mEmulator.isMouseTrackingActive()) {
-                            mScroller.abortAnimation();
+                        // The fling was stopped, like when another session was attached.
+                        if (mFlingRunnable != this) return;
+                        // Only scroll the terminal the fling started on, which may not be shown anymore.
+                        if (mEmulator != emulator || mouseTrackingAtStartOfFling != emulator.isMouseTrackingActive()) {
+                            stopFling();
                             return;
                         }
-                        if (mScroller.isFinished()) return;
+                        if (mScroller.isFinished()) {
+                            mFlingRunnable = null;
+                            return;
+                        }
                         boolean more = mScroller.computeScrollOffset();
                         int newY = mScroller.getCurrY();
                         int diff = mouseTrackingAtStartOfFling ? (newY - mLastY) : (newY - mTopRow);
                         doScroll(e2, diff);
                         mLastY = newY;
                         if (more) post(this);
+                        else mFlingRunnable = null;
                     }
-                });
+                };
+                post(mFlingRunnable);
 
                 return true;
             }
@@ -289,7 +302,8 @@ public final class TerminalView extends View {
 
             @Override
             public void onLongPress(MotionEvent event) {
-                if (mGestureRecognizer.isInProgress()) return;
+                // The long press is reported after a delay, when the session may have been detached.
+                if (mEmulator == null || mGestureRecognizer.isInProgress()) return;
                 if (mClient.onLongPress(event)) return;
                 if (!isSelectingText()) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -330,6 +344,11 @@ public final class TerminalView extends View {
      */
     public boolean attachSession(TerminalSession session) {
         if (session == mTermSession) return false;
+
+        // A fling of the previous session must not scroll the new one, or run without a session.
+        stopFling();
+        // The text selection needs the emulator, so it can't stay without a session.
+        if (session == null && isSelectingText()) stopTextSelectionMode();
 
         // The previous session is not shown anymore, so it loses focus.
         if (mEmulator != null) mEmulator.onFocusChanged(false);
@@ -1707,9 +1726,21 @@ public final class TerminalView extends View {
         }
     }
 
+    /** Stop the running fling, if any, so that it does not scroll anymore. */
+    private void stopFling() {
+        mScroller.forceFinished(true);
+        if (mFlingRunnable != null) {
+            removeCallbacks(mFlingRunnable);
+            mFlingRunnable = null;
+        }
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+
+        // Like when the pane of a split screen is closed while it is still scrolling.
+        stopFling();
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception
