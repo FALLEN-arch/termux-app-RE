@@ -68,6 +68,7 @@
     <string name="feature_input_key_apply">Apply</string>
     <string name="feature_input_key_missing">Enter a key or text</string>
     <string name="feature_input_keyboard_saved">Keyboard saved. The previous file was saved as %1$s.bak</string>
+    <string name="feature_input_keyboard_saved_new">Keyboard saved to %1$s</string>
     <string name="feature_input_history_search_hint">Search shell history</string>
     <string name="feature_input_history_bookmarks_only">Bookmarks only</string>
     <string name="feature_input_history_loading">Loading history…</string>

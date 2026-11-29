@@ -407,6 +407,8 @@ public final class KeyboardEditor {
                                             });
                                     return;
                                 }
+                                // A copy is only saved if there is a file.
+                                final boolean backedUp = path.isFile();
                                 InputFiles.replace(
                                         path,
                                         InputFiles.keyboardProperties(
@@ -427,10 +429,15 @@ public final class KeyboardEditor {
                                                                             .EXTRA_RECREATE_ACTIVITY,
                                                                     false));
                                             activity.showToast(
-                                                    activity.getString(
-                                                            com.termux.R.string
-                                                                    .feature_input_keyboard_saved,
-                                                            path.getAbsolutePath()),
+                                                    backedUp
+                                                            ? activity.getString(
+                                                                    com.termux.R.string
+                                                                            .feature_input_keyboard_saved,
+                                                                    path.getAbsolutePath())
+                                                            : activity.getString(
+                                                                    com.termux.R.string
+                                                                            .feature_input_keyboard_saved_new,
+                                                                    path.getAbsolutePath()),
                                                     true);
                                         });
                             } catch (Exception e) {
