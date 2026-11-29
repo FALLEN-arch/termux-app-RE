@@ -15,10 +15,14 @@ public class FileRulesTest {
         assertEquals("home/.termux/font.ttf", FileRules.archivePath("home/.termux/font.ttf"));
         assertEquals("usr/bin/sh", FileRules.archivePath("usr/bin/sh"));
     }
-    @Test public void cacheExclusionUsesComponents() {
-        assertTrue(FileRules.excluded("home/.cache/data", true));
-        assertFalse(FileRules.excluded("home/cache-notes", true));
-        assertFalse(FileRules.excluded("home/.cache/data", false));
+    @Test public void onlyKnownCacheLocationsAreSkipped() {
+        for (String folder : new String[]{"home/.cache", "usr/tmp", "usr/var/cache"}) {
+            assertTrue(folder, FileRules.skipContents(folder, true));
+            assertFalse(folder, FileRules.skipContents(folder, false));
+        }
+        for (String folder : new String[]{"home/tmp", "home/cache", "home/project/src/cache", "home/node_modules/tmp",
+            "home/site/core/cache", "home/.cache/pip", "usr/var/cache/apt", "usr/lib/tmp", "home/cache-notes"})
+            assertFalse(folder, FileRules.skipContents(folder, true));
     }
     @Test public void recursiveCopyRejected() throws Exception {
         try { FileRules.destination(new File("/tmp/source"), new File("/tmp/source/child")); fail(); }

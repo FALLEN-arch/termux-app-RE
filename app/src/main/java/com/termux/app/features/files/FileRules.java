@@ -2,6 +2,9 @@ package com.termux.app.features.files;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Pure path rules shared by archive validation and the file browser. */
 public final class FileRules {
@@ -22,11 +25,22 @@ public final class FileRules {
         return path;
     }
 
-    public static boolean excluded(String path, boolean caches) {
-        if (!caches) return false;
-        for (String part : path.split("/"))
-            if (part.equals(".cache") || part.equals("cache") || part.equals("tmp")) return true;
-        return false;
+    /** Entry types, as stored in backup archives. {@link #OTHER} is never stored. */
+    public static final int FILE = 0, DIRECTORY = 1, LINK = 2, OTHER = 3;
+
+    /**
+     * The cache and temporary folders, as archive paths, whose contents a backup can skip. Only these
+     * exact locations: a folder called cache or tmp anywhere else can be someone's data.
+     */
+    private static final Set<String> CACHE_FOLDERS = new HashSet<>(Arrays.asList(
+        "home/.cache", "usr/tmp", "usr/var/cache"));
+
+    /**
+     * Whether a backup leaves out what is in the folder at this archive path. The folder itself is
+     * kept, so it still exists after a restore.
+     */
+    public static boolean skipContents(String folder, boolean caches) {
+        return caches && CACHE_FOLDERS.contains(folder);
     }
 
     public static void destination(File source, File target) throws IOException {

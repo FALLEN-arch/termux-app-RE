@@ -1,8 +1,10 @@
 package com.termux.app.features.files;
 
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
+import androidx.annotation.Nullable;
 import java.io.*;
 import java.util.*;
 import java.util.zip.*;
@@ -12,13 +14,68 @@ final class BackupArchive {
     static final String MAGIC = "Termux RE backup";
     static final int VERSION = 1;
     interface Progress { void update(String path) throws IOException; }
+
+    /** What lstat reports for a path, with the type as stored in archives, see {@link FileRules#FILE}. */
+    static final class Node {
+        final int type, mode, uid;
+        final long size, mtime;
+        Node(int type, int mode, int uid, long size, long mtime) {
+            this.type = type; this.mode = mode; this.uid = uid; this.size = size; this.mtime = mtime;
+        }
+    }
+
+    /** The file system calls the archive makes. None follows a final symbolic link. */
+    interface Disk {
+        /** What is at the path, or null if nothing is. */
+        @Nullable Node lstat(String path) throws IOException;
+        String readlink(String path) throws IOException;
+        void symlink(String target, String path) throws IOException;
+        void chmod(String path, int mode) throws IOException;
+        void rename(String from, String to) throws IOException;
+    }
+
+    /** The device's file system. */
+    static final Disk SYSTEM = new Disk() {
+        @Nullable @Override public Node lstat(String path) throws IOException {
+            StructStat stat;
+            try {
+                stat = Os.lstat(path);
+            } catch (ErrnoException e) {
+                if (e.errno == OsConstants.ENOENT) return null;
+                throw e.rethrowAsIOException();
+            }
+            int type = OsConstants.S_ISLNK(stat.st_mode) ? FileRules.LINK : OsConstants.S_ISDIR(stat.st_mode) ? FileRules.DIRECTORY :
+                OsConstants.S_ISREG(stat.st_mode) ? FileRules.FILE : FileRules.OTHER;
+            return new Node(type, stat.st_mode & 07777, stat.st_uid, stat.st_size, stat.st_mtime);
+        }
+        @Override public String readlink(String path) throws IOException {
+            try { return Os.readlink(path); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+        }
+        @Override public void symlink(String target, String path) throws IOException {
+            try { Os.symlink(target, path); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+        }
+        @Override public void chmod(String path, int mode) throws IOException {
+            try { Os.chmod(path, mode); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+        }
+        @Override public void rename(String from, String to) throws IOException {
+            try { Os.rename(from, to); } catch (ErrnoException e) { throw e.rethrowAsIOException(); }
+        }
+    };
+
     private final Map<String, File> roots;
     private final Progress progress;
+    private final Disk disk;
     private long writtenBytes;
     private int writtenEntries;
-    BackupArchive(Map<String, File> roots, Progress progress) { this.roots = roots; this.progress = progress; }
+    private int skippedFolders;
+    BackupArchive(Map<String, File> roots, Progress progress) { this(roots, progress, SYSTEM); }
+    BackupArchive(Map<String, File> roots, Progress progress, Disk disk) { this.roots = roots; this.progress = progress; this.disk = disk; }
+
+    /** The cache folders whose contents the last backup left out. */
+    int skippedFolders() { return skippedFolders; }
 
     void write(OutputStream stream, boolean home, boolean prefix, boolean caches, String appVersion) throws Exception {
+        writtenBytes = 0; writtenEntries = 0; skippedFolders = 0;
         try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(stream))) {
             out.writeUTF(MAGIC); out.writeInt(VERSION); out.writeUTF("com.termux.re"); out.writeUTF(appVersion);
             out.writeUTF("settings," + (home ? "home" : "home/.termux") + (prefix ? ",usr" : ""));
@@ -35,23 +92,22 @@ final class BackupArchive {
         }
     }
     private void add(DataOutputStream out, File file, String path, boolean caches) throws Exception {
-        if (FileRules.excluded(path, caches)) return;
         progress.update(path);
-        StructStat stat = Os.lstat(file.getPath());
-        int type = OsConstants.S_ISLNK(stat.st_mode) ? 2 : OsConstants.S_ISDIR(stat.st_mode) ? 1 :
-            OsConstants.S_ISREG(stat.st_mode) ? 0 : -1;
-        if (type < 0) return; // Sockets, devices and FIFOs are not portable backup data.
-        if (type == 0) writtenBytes += stat.st_size;
+        Node node = disk.lstat(file.getPath());
+        if (node == null) throw new FileNotFoundException(file.getPath());
+        if (node.type == FileRules.OTHER) return; // Sockets, devices and FIFOs are not portable backup data.
+        if (node.type == FileRules.FILE) writtenBytes += node.size;
         if (++writtenEntries > 100000 || writtenBytes < 0 || writtenBytes > 20L * 1024 * 1024 * 1024)
             throw new IOException("Backup exceeds the 100,000 entry or 20 GiB limit");
-        out.writeUTF(FileRules.archivePath(path)); out.writeByte(type);
-        out.writeInt(stat.st_mode & 07777); out.writeLong(stat.st_mtime);
-        if (type == 2) out.writeUTF(Os.readlink(file.getPath()));
-        if (type == 0) {
-            out.writeLong(stat.st_size);
-            try (InputStream in = new FileInputStream(file)) { transfer(in, out, stat.st_size, path); }
+        out.writeUTF(FileRules.archivePath(path)); out.writeByte(node.type);
+        out.writeInt(node.mode); out.writeLong(node.mtime);
+        if (node.type == FileRules.LINK) out.writeUTF(disk.readlink(file.getPath()));
+        if (node.type == FileRules.FILE) {
+            out.writeLong(node.size);
+            try (InputStream in = new FileInputStream(file)) { transfer(in, out, node.size, path); }
         }
-        if (type == 1) {
+        if (node.type == FileRules.DIRECTORY) {
+            if (FileRules.skipContents(path, caches)) { skippedFolders++; return; }
             File[] children = file.listFiles();
             if (children == null) throw new IOException("Cannot read " + file);
             for (File child : children) add(out, child, path + "/" + child.getName(), caches);
@@ -92,19 +148,19 @@ final class BackupArchive {
                 if (!restore) { transfer(in, null, length, path); continue; }
                 if (type == 1) {
                     if (!destination.exists() && !destination.mkdir()) throw new IOException("Cannot create " + destination);
-                    if (!OsConstants.S_ISDIR(Os.lstat(destination.getPath()).st_mode)) throw new IOException("Directory conflict: " + destination);
+                    if (!isDirectory(destination)) throw new IOException("Directory conflict: " + destination);
                     File dir = destination; int permissions = mode; long modified = time;
-                    directoryTimes.add(() -> { try { Os.chmod(dir.getPath(), permissions); dir.setLastModified(modified * 1000); } catch (Exception e) { throw new IllegalStateException(e); } });
+                    directoryTimes.add(() -> { try { disk.chmod(dir.getPath(), permissions); dir.setLastModified(modified * 1000); } catch (Exception e) { throw new IllegalStateException(e); } });
                 } else {
                     if (destination.isDirectory()) throw new IOException("File/directory conflict: " + destination);
                     File temp = File.createTempFile(".files-restore-", ".tmp", destination.getParentFile());
                     try {
-                        if (type == 2) { if (!temp.delete()) throw new IOException("Cannot prepare link"); Os.symlink(link, temp.getPath()); }
+                        if (type == 2) { if (!temp.delete()) throw new IOException("Cannot prepare link"); disk.symlink(link, temp.getPath()); }
                         else {
                             try (OutputStream out = new FileOutputStream(temp)) { transfer(in, out, length, path); }
-                            Os.chmod(temp.getPath(), mode); temp.setLastModified(time * 1000);
+                            disk.chmod(temp.getPath(), mode); temp.setLastModified(time * 1000);
                         }
-                        Os.rename(temp.getPath(), destination.getPath());
+                        disk.rename(temp.getPath(), destination.getPath());
                     } finally { temp.delete(); }
                 }
             }
@@ -128,14 +184,19 @@ final class BackupArchive {
         File root = roots.get(path.substring(0, slash));
         if (root == null) throw new IOException("Unknown root");
         if (!root.exists() && !root.mkdirs()) throw new IOException("Cannot create root");
-        if (!OsConstants.S_ISDIR(Os.lstat(root.getPath()).st_mode)) throw new IOException("Unsafe root");
+        if (!isDirectory(root)) throw new IOException("Unsafe root");
         File result = new File(root, path.substring(slash + 1));
         File parent = result.getParentFile();
         while (!parent.equals(root)) {
-            if (!OsConstants.S_ISDIR(Os.lstat(parent.getPath()).st_mode)) throw new IOException("Unsafe destination parent: " + parent);
+            if (!isDirectory(parent)) throw new IOException("Unsafe destination parent: " + parent);
             parent = parent.getParentFile();
         }
         return result;
+    }
+    /** A real directory, not a link to one. */
+    private boolean isDirectory(File file) throws IOException {
+        Node node = disk.lstat(file.getPath());
+        return node != null && node.type == FileRules.DIRECTORY;
     }
     private void transfer(InputStream in, OutputStream out, long length, String path) throws IOException {
         byte[] buffer = new byte[65536];

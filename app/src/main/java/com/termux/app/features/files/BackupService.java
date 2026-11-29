@@ -47,7 +47,9 @@ public final class BackupService extends Service {
                         archive.write(out, intent.getBooleanExtra("home", true), intent.getBooleanExtra("prefix", false),
                             intent.getBooleanExtra("caches", true), getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
                     }
-                    status = "Backup complete";
+                    int skipped = archive.skippedFolders();
+                    status = skipped == 0 ? getString(R.string.feature_files_backup_complete) : getResources()
+                        .getQuantityString(R.plurals.feature_files_backup_complete_skipped, skipped, skipped);
                 } else if ("inspect".equals(action)) {
                     try (InputStream in = getContentResolver().openInputStream(intent.getData()); OutputStream out = new FileOutputStream(staged)) {
                         if (in == null) throw new IOException("Cannot open document");

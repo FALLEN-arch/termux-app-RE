@@ -91,7 +91,7 @@
     <string name="feature_files_backup_options">What to include</string>
     <string name="feature_files_backup_home">Include entire home directory</string>
     <string name="feature_files_backup_prefix">Include installed packages ($PREFIX)</string>
-    <string name="feature_files_backup_caches">Skip cache, .cache and tmp directories</string>
+    <string name="feature_files_backup_caches">Skip the contents of ~/.cache, $PREFIX/tmp and $PREFIX/var/cache</string>
     <string name="feature_files_backup_save_section">Backup</string>
     <string name="feature_files_backup_save">Save backup</string>
     <string name="feature_files_backup_restore_section">Restore</string>
@@ -103,5 +103,10 @@
     <string name="feature_files_backup_confirm_title">Replace matching files?</string>
     <string name="feature_files_backup_confirm_message">%1$s\n\nExisting files with matching paths will be replaced. Other files remain. This may change settings and installed packages. Restore is not atomic; cancellation leaves completed changes. Stop terminal commands first. Restart Termux after restoring.</string>
     <string name="feature_files_backup_restore">Restore</string>
+    <string name="feature_files_backup_complete">Backup complete</string>
+    <plurals name="feature_files_backup_complete_skipped">
+        <item quantity="one">Backup complete. The contents of %d cache folder were skipped.</item>
+        <item quantity="other">Backup complete. The contents of %d cache folders were skipped.</item>
+    </plurals>
     <string name="feature_files_backup_no_picker">No app is available to choose where the archive is saved or read from. Turn on the system Files app, or install a file manager, and try again.</string>
 </resources>
