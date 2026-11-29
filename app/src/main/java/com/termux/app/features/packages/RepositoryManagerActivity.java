@@ -42,6 +42,7 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
     private TextView status;
     private MaterialSwitch officialSwitch;
     private boolean updatingOfficialSwitch;
+    private boolean officialBusy;
     private List<MirrorOption> mirrorOptions = new ArrayList<>();
     private String currentMirror;
 
@@ -49,6 +50,12 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildContent();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // The files may have been edited in a terminal, for example with termux-change-repo.
         reload();
     }
 
@@ -85,16 +92,19 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
         officialContent.addView(PackageUi.text(this, R.string.feature_packages_official_compat_description, 14));
         officialSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingOfficialSwitch) return;
+            officialBusy = true;
             officialSwitch.setEnabled(false);
             executor.execute(() -> {
                 try {
                     OfficialPackages.setEnabled(this, checked);
                     handler.post(() -> {
+                        officialBusy = false;
                         if (isDestroyed()) return;
                         reload();
                         PackageTerminalLauncher.run(this, "Update package lists", "apt update");
                     });
                 } catch (Exception e) {
+                    handler.post(() -> officialBusy = false);
                     showEditError(e);
                 }
             });
@@ -135,10 +145,13 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
     }
 
     private void reload() {
-        updatingOfficialSwitch = true;
-        officialSwitch.setChecked(OfficialPackages.enabled(new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH)));
-        officialSwitch.setEnabled(TermuxCommandRunner.isBootstrapInstalled());
-        updatingOfficialSwitch = false;
+        // Leave the switch alone while it is being applied, as reload also runs on resume.
+        if (!officialBusy) {
+            updatingOfficialSwitch = true;
+            officialSwitch.setChecked(OfficialPackages.enabled(new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH)));
+            officialSwitch.setEnabled(TermuxCommandRunner.isBootstrapInstalled());
+            updatingOfficialSwitch = false;
+        }
         status.setText(R.string.feature_packages_loading);
         executor.execute(() -> {
             try {
@@ -342,7 +355,8 @@ public final class RepositoryManagerActivity extends PackageBaseActivity {
     }
 
     @NonNull
-    private static String message(@NonNull Exception error) {
+    private String message(@NonNull Exception error) {
+        if (error instanceof RepositoryStore.SourceChangedException) return getString(R.string.feature_packages_source_changed);
         return error.getMessage() == null ? error.toString() : error.getMessage();
     }
 

@@ -54,6 +54,7 @@
     <string name="feature_packages_source_enabled">Enabled</string>
     <string name="feature_packages_remove">Remove</string>
     <string name="feature_packages_remove_repository">Remove repository?</string>
+    <string name="feature_packages_source_changed">The repository file was changed outside this screen, so nothing was saved. The list now shows the file as it is. Try again.</string>
     <string name="feature_packages_repo_url">Repository URL</string>
     <string name="feature_packages_repo_suite">Suite</string>
     <string name="feature_packages_repo_components">Components (space-separated)</string>
