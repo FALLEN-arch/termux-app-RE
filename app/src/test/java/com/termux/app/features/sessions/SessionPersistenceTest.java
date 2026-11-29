@@ -1,11 +1,16 @@
 package com.termux.app.features.sessions;
 
+import android.content.Context;
+
+import com.termux.terminal.TerminalSession;
+
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,6 +19,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
@@ -110,6 +116,58 @@ public class SessionPersistenceTest {
         Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() ->
             SessionPersistence.writeSnapshot(directory, snapshot("final"), transcripts("final")), 5000));
         assertSavedSnapshot(directory, "final");
+    }
+
+    @Test
+    public void testDeleteSavedTranscripts() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        File directory = SessionPersistence.getDirectory(context);
+        SessionSnapshot saved = snapshot("shown");
+        saved.sessions.get(0).name = "build";
+        SessionSnapshot.Session notShown = new SessionSnapshot.Session("not-shown");
+        notShown.hasTranscript = true;
+        saved.sessions.add(notShown);
+        Map<String, String> transcripts = new HashMap<>(transcripts("shown"));
+        transcripts.put("not-shown", "secret");
+        Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() ->
+            SessionPersistence.writeSnapshot(directory, saved, transcripts), 5000));
+
+        // A restored session that was not shown yet still has its transcript in memory only.
+        TerminalSession session = new TerminalSession("/bin/sh", "/", new String[0], new String[0], 100, null);
+        SessionRegistry.get(session).restoredTranscript = "secret";
+        try {
+            SessionPersistence.deleteSavedTranscripts(context);
+            Assert.assertNull(SessionRegistry.get(session).restoredTranscript);
+            Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() -> {}, 5000));
+        } finally {
+            SessionRegistry.retain(Collections.emptyList());
+        }
+
+        String[] files = directory.list();
+        Assert.assertNotNull(files);
+        Assert.assertArrayEquals(new String[]{"sessions.json"}, files);
+        SessionSnapshot cleared = SessionSnapshot.fromJson(read(new File(directory, "sessions.json")));
+        Assert.assertNotNull(cleared);
+        Assert.assertEquals(2, cleared.sessions.size());
+        Assert.assertEquals("build", cleared.sessions.get(0).name);
+        Assert.assertFalse(cleared.sessions.get(0).hasTranscript);
+        Assert.assertFalse(cleared.sessions.get(1).hasTranscript);
+    }
+
+    @Test
+    public void testSnapshotTakenBeforeDeletionDoesNotListDeletedTranscript() throws Exception {
+        File directory = mTemporaryFolder.newFolder("sessions");
+        Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() ->
+            SessionPersistence.writeSnapshot(directory, snapshot("a"), transcripts("a")), 5000));
+        SessionSnapshot olderView = snapshot("a"); // Keeps the transcript that was saved.
+        Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() -> SessionPersistence.deleteTranscriptFiles(directory), 5000));
+        Assert.assertTrue(SessionPersistence.runOnSaveThreadAndWait(() ->
+            SessionPersistence.writeSnapshot(directory, olderView, Collections.emptyMap()), 5000));
+
+        SessionSnapshot saved = SessionSnapshot.fromJson(read(new File(directory, "sessions.json")));
+        Assert.assertNotNull(saved);
+        Assert.assertFalse(saved.sessions.get(0).hasTranscript);
+        Assert.assertArrayEquals(new String[]{"sessions.json"}, directory.list());
     }
 
     private static SessionSnapshot snapshot(String handle) {

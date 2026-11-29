@@ -52,6 +52,11 @@ public final class SessionRegistry {
         sLastActiveSessions.values().retainAll(handles);
     }
 
+    /** Remove the restored transcripts of all sessions, like when the saved history is deleted. */
+    public static synchronized void clearRestoredTranscripts() {
+        for (SessionInfo info : sInfos.values()) info.restoredTranscript = null;
+    }
+
     /** Move all sessions of the workspace with {@code workspaceId} to the default workspace. */
     public static synchronized void moveSessionsToDefaultWorkspace(@NonNull String workspaceId) {
         for (SessionInfo info : sInfos.values()) {

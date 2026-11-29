@@ -29,6 +29,7 @@ import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -239,9 +240,15 @@ public final class SessionPersistence {
             for (SessionSnapshot.Session session : snapshot.sessions) {
                 if (!session.hasTranscript) continue;
                 File file = getTranscriptFile(directory, session.handle);
-                transcriptFileNames.add(file.getName());
                 String transcript = newTranscripts.get(session.handle);
-                if (transcript != null) writeFile(file, transcript);
+                if (transcript != null) {
+                    writeFile(file, transcript);
+                } else if (!file.isFile()) {
+                    // Deleted after the snapshot was taken, like with Delete saved history.
+                    session.hasTranscript = false;
+                    continue;
+                }
+                transcriptFileNames.add(file.getName());
             }
 
             writeFile(new File(directory, SNAPSHOT_FILE_NAME), snapshot.toJson());
@@ -333,21 +340,40 @@ public final class SessionPersistence {
         emulator.append(bytes, bytes.length);
     }
 
-    /** Delete the saved transcripts and the restored transcripts of the sessions. */
-    public static void deleteSavedTranscripts(@NonNull Context context, @Nullable TermuxService service) {
-        if (service != null) {
-            for (TermuxSession session : service.getTermuxSessions()) {
-                SessionInfo info = SessionRegistry.peek(session.getTerminalSession().mHandle);
-                if (info != null) info.restoredTranscript = null;
+    /**
+     * Delete the saved transcripts and the restored transcripts of the sessions.
+     *
+     * The restored transcripts are removed from the sessions first, so they can't be viewed anymore
+     * and a later save can't write them again for restored sessions that were not shown yet. Then
+     * the files are deleted on the save thread, after the saves queued before.
+     */
+    @MainThread
+    public static void deleteSavedTranscripts(@NonNull Context context) {
+        SessionRegistry.clearRestoredTranscripts();
+        File directory = getDirectory(context);
+        runOnSaveThread(() -> deleteTranscriptFiles(directory), false);
+    }
+
+    /**
+     * Delete the transcript files in {@code directory} and save its snapshot without transcripts.
+     * Must be run on the save thread.
+     */
+    static void deleteTranscriptFiles(@NonNull File directory) {
+        SessionSnapshot snapshot = null;
+        File file = new File(directory, SNAPSHOT_FILE_NAME);
+        if (file.isFile()) {
+            try {
+                snapshot = SessionSnapshot.fromJson(readFile(file));
+            } catch (IOException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to read saved sessions", e);
             }
         }
-        File directory = getDirectory(context);
-        EXECUTOR.execute(() -> {
-            Set<String> keep = new HashSet<>();
-            keep.add(SNAPSHOT_FILE_NAME);
-            deleteDirectoryFiles(directory, keep);
-        });
-        if (service != null) scheduleSave(service);
+        if (snapshot == null) {
+            deleteDirectoryFiles(directory, Collections.singleton(SNAPSHOT_FILE_NAME));
+            return;
+        }
+        for (SessionSnapshot.Session session : snapshot.sessions) session.hasTranscript = false;
+        writeSnapshot(directory, snapshot, Collections.emptyMap());
     }
 
     @NonNull
