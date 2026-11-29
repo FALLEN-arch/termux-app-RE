@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.WorkerThread;
 
+import com.termux.R;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.shell.command.environment.ShellEnvironmentUtils;
 import com.termux.shared.termux.TermuxConstants;
@@ -42,6 +43,12 @@ public final class TermuxCommandRunner {
     /** Output above this size is truncated, so a runaway command can't exhaust memory. */
     public static final int MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
+    /**
+     * How long to wait for the rest of the output after the command exited or was killed. A
+     * background child of the command can keep its output open for as long as it runs.
+     */
+    static final long OUTPUT_WAIT_MILLIS = 2000;
+
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
@@ -53,7 +60,7 @@ public final class TermuxCommandRunner {
         public final int exitCode;
         @NonNull public final String stdout;
         @NonNull public final String stderr;
-        /** Set if the command could not be started, failed with an exception or timed out. */
+        /** Set if the command could not be started, failed with an exception or timed out. Shown to the user. */
         @Nullable public final String error;
 
         Result(int exitCode, @NonNull String stdout, @NonNull String stderr, @Nullable String error) {
@@ -111,9 +118,10 @@ public final class TermuxCommandRunner {
     @NonNull
     public static Result runBlocking(@NonNull Context context, @NonNull String[] command, @Nullable String workingDirectory,
                                      @Nullable String stdin, long timeoutMillis) {
-        if (command.length == 0) return new Result(-1, "", "", "No command");
+        if (command.length == 0)
+            return new Result(-1, "", "", context.getString(R.string.feature_command_runner_no_command));
         if (!isBootstrapInstalled())
-            return new Result(-1, "", "", "The Termux environment is not installed");
+            return new Result(-1, "", "", context.getString(R.string.feature_command_runner_not_installed));
 
         HashMap<String, String> environment = new TermuxShellEnvironment().getEnvironment(context, false);
         List<String> args = new ArrayList<>();
@@ -132,13 +140,21 @@ public final class TermuxCommandRunner {
             process = builder.start();
         } catch (IOException e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to start " + args, e);
-            return new Result(-1, "", "", e.getMessage() != null ? e.getMessage() : e.toString());
+            return new Result(-1, "", "", context.getString(R.string.feature_command_runner_start_failed,
+                executable, e.getMessage() != null ? e.getMessage() : e.toString()));
         }
 
         final Process finalProcess = process;
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
         Thread stderrReader = new Thread(() -> readFully(finalProcess.getErrorStream(), stderr), "TermuxCommandRunner-stderr");
+        stderrReader.setDaemon(true);
         stderrReader.start();
+        // Read stdout before writing stdin, or a command that writes a lot of output before it
+        // reads its stdin would block, and so would writing to it.
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        Thread stdoutReader = new Thread(() -> readFully(finalProcess.getInputStream(), stdout), "TermuxCommandRunner-stdout");
+        stdoutReader.setDaemon(true);
+        stdoutReader.start();
 
         try (OutputStream processStdin = process.getOutputStream()) {
             if (stdin != null) processStdin.write(stdin.getBytes(StandardCharsets.UTF_8));
@@ -146,26 +162,32 @@ public final class TermuxCommandRunner {
             // The command may not read its stdin.
         }
 
-        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
-        Thread stdoutReader = new Thread(() -> readFully(finalProcess.getInputStream(), stdout), "TermuxCommandRunner-stdout");
-        stdoutReader.start();
-
         String error = null;
         int exitCode;
         try {
             if (timeoutMillis > 0) {
                 if (!ProcessWaiter.waitFor(process, timeoutMillis)) {
-                    process.destroy();
-                    error = "Timed out after " + timeoutMillis + " ms";
+                    ProcessWaiter.destroy(process);
+                    int seconds = (int) Math.max(1, (timeoutMillis + 999) / 1000);
+                    error = context.getResources().getQuantityString(R.plurals.feature_command_runner_timed_out,
+                        seconds, seconds);
                 }
             }
             exitCode = error == null ? process.waitFor() : -1;
-            stdoutReader.join();
-            stderrReader.join();
+            // A background child of the command, like a daemon it started, keeps the output open
+            // after the command exited or was killed, so don't wait for the end of the output.
+            if (!ProcessWaiter.join(OUTPUT_WAIT_MILLIS, stdoutReader, stderrReader)) {
+                Logger.logWarn(LOG_TAG, "The output of " + args + " is still open after it exited, not reading the rest");
+                // Wakes up the blocked readers on Android, so they don't wait for the child.
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
         } catch (InterruptedException e) {
-            process.destroy();
+            ProcessWaiter.destroy(process);
             Thread.currentThread().interrupt();
-            return new Result(-1, stdout.toString(), stderr.toString(), "Interrupted");
+            return new Result(-1, new String(stdout.toByteArray(), StandardCharsets.UTF_8),
+                new String(stderr.toByteArray(), StandardCharsets.UTF_8),
+                context.getString(R.string.feature_command_runner_interrupted));
         }
 
         return new Result(exitCode, new String(stdout.toByteArray(), StandardCharsets.UTF_8),
@@ -182,6 +204,14 @@ public final class TermuxCommandRunner {
             }
         } catch (IOException e) {
             // The process exited.
+        }
+    }
+
+    private static void closeQuietly(@NonNull InputStream input) {
+        try {
+            input.close();
+        } catch (IOException e) {
+            // Nothing to do.
         }
     }
 

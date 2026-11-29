@@ -111,4 +111,13 @@
         <item quantity="other">%d commands · tap to use or bookmark</item>
     </plurals>
 
+    <!-- Errors of commands that features run in the background. -->
+    <string name="feature_command_runner_no_command">No command was given.</string>
+    <string name="feature_command_runner_not_installed">The Termux environment is not installed.</string>
+    <string name="feature_command_runner_start_failed">Could not start %1$s: %2$s</string>
+    <plurals name="feature_command_runner_timed_out">
+        <item quantity="one">The command did not finish within %d second and was stopped.</item>
+        <item quantity="other">The command did not finish within %d seconds and was stopped.</item>
+    </plurals>
+    <string name="feature_command_runner_interrupted">The command was cancelled.</string>
 </resources>
