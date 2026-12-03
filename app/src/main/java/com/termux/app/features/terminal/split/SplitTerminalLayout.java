@@ -306,8 +306,8 @@ public final class SplitTerminalLayout extends ViewGroup {
         } else {
             setWillNotDraw(false);
         }
+        rebuildDividerViews();
         collectLeaves();
-        requestLayout();
         return displaced;
     }
 
@@ -687,7 +687,13 @@ public final class SplitTerminalLayout extends ViewGroup {
             parent.children.remove(leaf);
             leaf.mParent = null;
             // Remove the dividers of this branch.
-            mDividers.removeIf(d -> d.branch == parent);
+            mDividers.removeIf(d -> {
+                if (d.branch == parent) {
+                    removeView(d.view);
+                    return true;
+                }
+                return false;
+            });
             if (parent.children.size() == 1) {
                 Node only = parent.children.get(0);
                 only.mParent = parent.mParent;
