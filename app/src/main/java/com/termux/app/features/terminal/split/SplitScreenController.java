@@ -4,9 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
-import android.view.Menu;
 import android.view.View;
-import android.view.ViewTreeObserver;
 
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
@@ -25,37 +23,40 @@ import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Shows two sessions at once, in two panes of a {@link SplitTerminalLayout}.
+ * Shows multiple terminal sessions at once, in the panes of a {@link SplitTerminalLayout}, like
+ * Kitty's split layout. Each pane keeps its own running session and its own size.
  *
- * The pane with the input focus always shows the terminal view of the activity, called the primary
- * view, so the soft keyboard, the extra keys and everything else that uses the terminal view of the
- * activity work as without a split. The other pane shows a secondary view that only displays its
- * session. Moving the focus to the other pane swaps the places of the two views and the sessions
- * they show, so each session stays where it was and keeps its size. When the split is off, the
- * secondary view is removed and the terminal view of the activity is laid out as before.
+ * The pane with the input focus always shows the terminal view of the activity (the primary view),
+ * so the soft keyboard, the extra keys and everything else that uses the terminal view of the
+ * activity work as without a split. Moving the focus to another pane moves the primary view there
+ * and brings this pane's secondary view here, so each session stays where it was and keeps its size.
+ * When the split is off, all secondary views are removed and the terminal view of the activity is
+ * laid out as before.
  */
-public final class SplitScreenController implements SplitTerminalLayout.Listener, SplitDividerView.Listener {
+public final class SplitScreenController implements SplitTerminalLayout.Listener {
 
     private static final String LOG_TAG = "SplitScreenController";
 
     private static final String PREFERENCES_NAME = "feature_terminal_split";
-    private static final String KEY_ENABLED = "enabled";
-    private static final String KEY_RATIO = "ratio";
-    private static final String KEY_PRIMARY_PANE = "primary_pane";
-    private static final String KEY_SECONDARY_SESSION = "secondary_session";
+    private static final String KEY_TREE = "split_tree";
 
     /** Same limit as {@link com.termux.app.terminal.TermuxTerminalSessionActivityClient}. */
     private static final int MAX_SESSIONS = 8;
 
     private static final int MENU_CHOOSE_SESSION = 1;
-    private static final int MENU_SWAP_PANES = 2;
-    private static final int MENU_CLOSE = 3;
+    private static final int MENU_FOCUS_NEXT = 2;
+    private static final int MENU_CLOSE_PANE = 3;
+    private static final int MENU_CLOSE_ALL = 4;
 
-    /** Notified when the session of the primary view changes because the focus moved to the other pane. */
+    /** Notified when the session of the focused pane changes because the focus moved. */
     public interface Listener {
         void onFocusedPaneChanged();
     }
@@ -65,14 +66,6 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     private final SharedPreferences mPreferences;
     @Nullable private final Listener mListener;
 
-    @Nullable private TerminalView mSecondaryView;
-    @Nullable private SplitDividerView mDivider;
-
-    /** Keeps the text size, typeface and background image of the secondary view the same as of the primary view. */
-    private final ViewTreeObserver.OnPreDrawListener mRendererSyncListener = () -> {
-        syncRenderer();
-        return true;
-    };
     private boolean mRendererSyncListenerAdded;
 
     public SplitScreenController(@NonNull TermuxActivity activity, @NonNull SplitTerminalLayout layout,
@@ -82,12 +75,16 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         mListener = listener;
         mPreferences = activity.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
         mLayout.setListener(this);
-        mLayout.setRatio(mPreferences.getFloat(KEY_RATIO, 0.5f));
 
         activity.getLifecycle().addObserver((LifecycleEventObserver) (source, event) -> {
             if (event == Lifecycle.Event.ON_START) {
-                // The secondary view did not get updates while the activity was not visible.
-                if (mSecondaryView != null && isSplit()) mSecondaryView.onScreenUpdated();
+                // The secondary views did not get updates while the activity was not visible.
+                if (mLayout.isSplit())
+                    for (int i = 0; i < mLayout.getLeaves().size(); i++) {
+                        SplitTerminalLayout.Leaf leaf = mLayout.getLeaves().get(i);
+                        if (leaf != mLayout.getFocusedLeaf() && leaf.view != null)
+                            ((TerminalView) leaf.view).onScreenUpdated();
+                    }
             } else if (event == Lifecycle.Event.ON_STOP) {
                 saveState();
             }
@@ -95,7 +92,7 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     }
 
     public boolean isSplit() {
-        return mLayout.isSplit() && mSecondaryView != null;
+        return mLayout.isSplit();
     }
 
     @Nullable
@@ -103,143 +100,160 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         return mActivity.getTerminalView();
     }
 
-    /** Get the session shown in the pane without focus, or {@code null} if not split. */
+    /** Get the session shown in the pane of {@code leaf}, or {@code null}. */
     @Nullable
-    public TerminalSession getSecondarySession() {
-        return isSplit() ? mSecondaryView.getCurrentSession() : null;
+    public TerminalSession getSession(@NonNull SplitTerminalLayout.Leaf leaf) {
+        TerminalView primaryView = getPrimaryView();
+        if (leaf == mLayout.getFocusedLeaf())
+            return primaryView != null ? primaryView.getCurrentSession() : null;
+        View view = leaf.view;
+        return view instanceof TerminalView ? ((TerminalView) view).getCurrentSession() : null;
     }
 
-
+    /** The session of the focused pane. */
+    @Nullable
+    public TerminalSession getFocusedSession() {
+        SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
+        return focused != null ? getSession(focused) : null;
+    }
 
     /**
-     * Split the terminal and show {@code session} in the new pane.
+     * Split the focused pane (or create the first split) and show {@code session} in the new pane.
      *
      * @param focusNewPane Whether to move the focus to the new pane.
      */
     @MainThread
     public void split(@NonNull TerminalSession session, boolean focusNewPane) {
-        split(session, focusNewPane, 0);
+        split(session, focusNewPane, SplitTerminalLayout.defaultOrientation(mActivity));
     }
 
-    /**
-     * @param primaryPane The pane of the primary view if the focus does not move to the new pane,
-     *                    0 for the top or left pane.
-     */
-    private void split(@NonNull TerminalSession session, boolean focusNewPane, int primaryPane) {
+    @MainThread
+    public void split(@NonNull TerminalSession session, boolean focusNewPane,
+                      @NonNull SplitTerminalLayout.Orientation orientation) {
         TerminalView primaryView = getPrimaryView();
         if (primaryView == null) return;
+
         TerminalSession currentSession = primaryView.getCurrentSession();
         if (currentSession == null || session == currentSession) return;
-        if (isSplit()) {
-            setSecondarySession(session);
-            if (focusNewPane) focusSecondaryPane(false);
-            return;
-        }
 
-        TerminalView secondaryView = getOrCreateSecondaryView();
-        // The window background is the one of the focused session, so each pane paints its own.
-        primaryView.setDrawTerminalBackgroundColor(true);
-        if (focusNewPane) {
-            // The current session stays in the first pane, shown by the secondary view, and the
-            // new session is shown in the second pane by the primary view that has the focus.
-            primaryView.stopTextSelectionMode();
-            primaryView.attachSession(null);
-            mLayout.setPrimaryPane(1);
-            mLayout.split(secondaryView, getOrCreateDivider());
-            secondaryView.attachSession(currentSession);
-            setPrimarySession(session);
+        SplitTerminalLayout.Leaf empty;
+        if (!mLayout.isSplit()) {
+            empty = mLayout.splitRoot(orientation, focusNewPane);
         } else {
-            mLayout.setPrimaryPane(primaryPane);
-            mLayout.split(secondaryView, getOrCreateDivider());
+            SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
+            if (focused == null) return;
+            empty = mLayout.splitLeaf(focused, orientation, focusNewPane);
+        }
+        if (empty == null) return;
+
+        TerminalView secondaryView = createSecondaryView(empty);
+        mLayout.setView(empty, secondaryView);
+
+        if (focusNewPane) {
+            // The primary view moved to the sibling pane and keeps the focus; give it the new
+            // session, and show the previous session in the empty pane.
+            setPrimarySession(session);
+            secondaryView.attachSession(currentSession);
+        } else {
+            // The primary view keeps the current session and the focus; the new session goes to
+            // the empty pane.
             secondaryView.attachSession(session);
         }
         secondaryView.onScreenUpdated();
-        addRendererSyncListener();
         saveState();
         if (focusNewPane && mListener != null) mListener.onFocusedPaneChanged();
     }
 
-    /** Remove the split, the session of the focused pane stays. */
+    /** Remove the focused pane. When no pane is left the split is closed. */
     @MainThread
-    public void unsplit() {
-        if (!mLayout.isSplit()) return;
-        if (mSecondaryView != null) mSecondaryView.attachSession(null);
-        // The window background is the one of the session of the primary view again.
-        TerminalView primaryView = getPrimaryView();
-        if (primaryView != null) primaryView.setDrawTerminalBackgroundColor(false);
-        removeRendererSyncListener();
-        mLayout.unsplit();
-        mLayout.setPrimaryPane(0);
-        saveState();
+    public void closeFocusedPane() {
+        SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
+        if (focused == null) return;
+        closeLeaf(focused);
     }
 
-    /** Show {@code session} in the pane without focus. */
+    /** Remove {@code leaf} from the split. */
     @MainThread
-    public void setSecondarySession(@NonNull TerminalSession session) {
-        if (!isSplit()) return;
-        TerminalView primaryView = getPrimaryView();
-        if (primaryView != null && primaryView.getCurrentSession() == session) return;
-        mSecondaryView.attachSession(session);
-        mSecondaryView.onScreenUpdated();
+    public void closeLeaf(@NonNull SplitTerminalLayout.Leaf leaf) {
+        if (!mLayout.getLeaves().contains(leaf)) return;
+        View displaced = mLayout.closeLeaf(leaf);
+        if (displaced instanceof TerminalView)
+            detachSession((TerminalView) displaced);
         saveState();
-    }
-
-    /**
-     * Move the input focus to the pane without focus. The two views swap places and sessions, so
-     * that the primary view, which gets the input, is in that pane.
-     *
-     * @param showSoftKeyboard Whether to show the soft keyboard, like after tapping the pane.
-     */
-    @MainThread
-    public void focusSecondaryPane(boolean showSoftKeyboard) {
-        TerminalView primaryView = getPrimaryView();
-        if (!isSplit() || primaryView == null) return;
-        TerminalSession focusedSession = primaryView.getCurrentSession();
-        TerminalSession otherSession = mSecondaryView.getCurrentSession();
-        if (otherSession == null) return;
-
-        primaryView.stopTextSelectionMode();
-        // Detach the sessions first, so they are not resized while the views move.
-        primaryView.attachSession(null);
-        mSecondaryView.attachSession(null);
-        mLayout.setPrimaryPane(1 - mLayout.getPrimaryPane());
-        if (focusedSession != null) mSecondaryView.attachSession(focusedSession);
-        setPrimarySession(otherSession);
-        mSecondaryView.onScreenUpdated();
-        saveState();
-
-        if (showSoftKeyboard && !KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity))
-            KeyboardUtils.showSoftKeyboard(mActivity, primaryView);
         if (mListener != null) mListener.onFocusedPaneChanged();
     }
 
-    /** Swap the places of the panes, keeping the focus on the same session. */
+    /** Close every pane, so the primary view takes the whole size again. */
     @MainThread
-    public void swapPanes() {
-        if (!isSplit()) return;
-        mLayout.setPrimaryPane(1 - mLayout.getPrimaryPane());
+    public void unsplit() {
+        while (mLayout.isSplit()) {
+            SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
+            if (focused == null) break;
+            View displaced = mLayout.closeLeaf(focused);
+            if (displaced instanceof TerminalView)
+                detachSession((TerminalView) displaced);
+        }
+        mLayout.setWillNotDraw(true);
+        mLayout.collectLeaves();
+        mLayout.requestLayout();
         saveState();
+        if (mListener != null) mListener.onFocusedPaneChanged();
+    }
+
+    /** Move the input focus to the next pane in focus order, wrapping around. */
+    @MainThread
+    public void focusNextPane() {
+        mLayout.focusNextPane();
+        if (mListener != null) mListener.onFocusedPaneChanged();
+    }
+
+    /** Show {@code session} in the pane of {@code leaf}. */
+    @MainThread
+    public void setSession(@NonNull SplitTerminalLayout.Leaf leaf, @NonNull TerminalSession session) {
+        TerminalView primaryView = getPrimaryView();
+        if (primaryView == null) return;
+        if (leaf == mLayout.getFocusedLeaf()) {
+            setPrimarySession(session);
+            return;
+        }
+        TerminalView view = secondaryView(leaf);
+        if (view == null) return;
+        if (view.getCurrentSession() == session) return;
+        view.attachSession(session);
+        view.onScreenUpdated();
+        saveState();
+    }
+
+    /** Move the focus to {@code leaf}. */
+    @MainThread
+    public void focusLeaf(@NonNull SplitTerminalLayout.Leaf leaf) {
+        mLayout.focusLeaf(leaf);
+        if (mListener != null) mListener.onFocusedPaneChanged();
     }
 
     /** Show the session in the primary view, like selecting it in the drawer. */
     private void setPrimarySession(@NonNull TerminalSession session) {
         TerminalView primaryView = getPrimaryView();
         if (primaryView == null) return;
-        // Attach first so that no "session changed" toast is shown, then let the client update the
-        // drawer selection and background color.
         primaryView.attachSession(session);
         if (mActivity.getTermuxTerminalSessionClient() != null)
             mActivity.getTermuxTerminalSessionClient().setCurrentSession(session);
-        // The cursor blinker of the activity's view now runs for this session.
         if (mActivity.getTermuxTerminalViewClient() != null)
             mActivity.getTermuxTerminalViewClient().setTerminalCursorBlinkerState(mActivity.isVisible());
     }
 
-
-
     /** Called when the text of {@code session} changed, while the activity is visible. */
     public void onTextChanged(@NonNull TerminalSession session) {
-        if (isSplit() && mSecondaryView.getCurrentSession() == session) mSecondaryView.onScreenUpdated();
+        if (!mLayout.isSplit()) return;
+        TerminalView primaryView = getPrimaryView();
+        if (primaryView != null && primaryView.getCurrentSession() == session) return;
+        for (int i = 0; i < mLayout.getLeaves().size(); i++) {
+            SplitTerminalLayout.Leaf leaf = mLayout.getLeaves().get(i);
+            if (leaf == mLayout.getFocusedLeaf()) continue;
+            TerminalView view = secondaryView(leaf);
+            if (view != null && view.getCurrentSession() == session)
+                view.onScreenUpdated();
+        }
     }
 
     /**
@@ -248,135 +262,77 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
      * @return Whether it was handled by moving the focus to the pane that shows the session.
      */
     public boolean onSetCurrentSession(@Nullable TerminalSession session) {
-        if (!isSplit() || session == null || session != mSecondaryView.getCurrentSession()) return false;
-
+        if (!mLayout.isSplit() || session == null) return false;
         TerminalView primaryView = getPrimaryView();
         TerminalSession focusedSession = primaryView != null ? primaryView.getCurrentSession() : null;
-        if (focusedSession != null && isSessionAlive(focusedSession)) {
-            focusSecondaryPane(false);
-            return true;
-        }
+        if (session == focusedSession) return false;
 
-        // The session of the focused pane was removed and the other pane's session takes its place,
-        // so the other pane needs another session.
-        TerminalSession replacement = findOtherSession(session);
-        if (replacement != null) setSecondarySession(replacement);
-        else unsplit();
+        for (int i = 0; i < mLayout.getLeaves().size(); i++) {
+            SplitTerminalLayout.Leaf leaf = mLayout.getLeaves().get(i);
+            if (leaf != mLayout.getFocusedLeaf() && getSession(leaf) == session) {
+                focusLeaf(leaf);
+                return true;
+            }
+        }
         return false;
     }
 
     /** Called when sessions were added, removed or renamed. */
     public void onSessionsChanged() {
-        if (!isSplit()) return;
+        if (!mLayout.isSplit()) return;
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return;
+
         TerminalView primaryView = getPrimaryView();
         TerminalSession focusedSession = primaryView != null ? primaryView.getCurrentSession() : null;
-        TerminalSession otherSession = mSecondaryView.getCurrentSession();
-        if (otherSession != null && otherSession != focusedSession && isSessionAlive(otherSession)) return;
+        boolean focusedAlive = focusedSession != null && service.getIndexOfSession(focusedSession) >= 0;
 
-        TerminalSession replacement = findOtherSession(focusedSession);
-        if (replacement != null) setSecondarySession(replacement);
-        else unsplit();
+        List<SplitTerminalLayout.Leaf> leaves = new ArrayList<>(mLayout.getLeaves());
+        for (int i = 0; i < leaves.size(); i++) {
+            SplitTerminalLayout.Leaf leaf = leaves.get(i);
+            if (!mLayout.getLeaves().contains(leaf)) continue; // may have been closed
+            TerminalSession session = getSession(leaf);
+            if (session == null) continue;
+            boolean alive = service.getIndexOfSession(session) >= 0;
+            if (!alive) {
+                TerminalSession replacement = findOtherSession(session);
+                if (replacement != null) setSession(leaf, replacement);
+                else closeLeaf(leaf);
+            }
+        }
+
+        if (!focusedAlive) {
+            TerminalSession replacement = findOtherSession(focusedSession);
+            if (replacement != null) setPrimarySession(replacement);
+            else if (mLayout.isSplit()) unsplit();
+        }
     }
 
     /** Called when the activity connected to the service, to restore the split. */
     public void onServiceConnected() {
-        if (!mPreferences.getBoolean(KEY_ENABLED, false) || isSplit()) return;
-        TermuxService service = mActivity.getTermuxService();
-        TerminalView primaryView = getPrimaryView();
-        if (service == null || primaryView == null || primaryView.getCurrentSession() == null) return;
-
-        TerminalSession session = null;
-        String handle = mPreferences.getString(KEY_SECONDARY_SESSION, null);
-        if (handle != null) session = service.getTerminalSessionForHandle(handle);
-        if (session == null || session == primaryView.getCurrentSession())
-            session = findOtherSession(primaryView.getCurrentSession());
-        if (session == null) {
-            saveState();
-            return;
-        }
-
-        Logger.logDebug(LOG_TAG, "Restoring the split screen");
-        split(session, false, mPreferences.getInt(KEY_PRIMARY_PANE, 0));
-    }
-
-
-
-    @Override
-    public void onSecondaryPaneTapped() {
-        focusSecondaryPane(true);
-    }
-
-    @Override
-    public void onDividerDragged(float ratio) {
-        mLayout.setRatio(ratio);
-        saveState();
-    }
-
-    @Override
-    public void onDividerClicked(@NonNull View divider) {
-        PopupMenu popupMenu = new PopupMenu(mActivity, divider);
-        addOptions(popupMenu.getMenu());
-        popupMenu.setOnMenuItemClickListener(item -> onOptionSelected(item.getItemId()));
-        popupMenu.show();
-    }
-
-    private void addOptions(@NonNull Menu menu) {
-        menu.add(Menu.NONE, MENU_CHOOSE_SESSION, Menu.NONE, R.string.feature_terminal_split_choose_session);
-        menu.add(Menu.NONE, MENU_SWAP_PANES, Menu.NONE, R.string.feature_terminal_split_swap);
-        menu.add(Menu.NONE, MENU_CLOSE, Menu.NONE, R.string.feature_terminal_split_close);
-    }
-
-    private boolean onOptionSelected(int id) {
-        switch (id) {
-            case MENU_CHOOSE_SESSION:
-                showSessionPicker();
-                return true;
-            case MENU_SWAP_PANES:
-                swapPanes();
-                return true;
-            case MENU_CLOSE:
-                unsplit();
-                return true;
-            default:
-                return false;
-        }
+        restoreState();
     }
 
     /** Split the terminal, or show the options if already split. Called from the Tools dialog. */
     public void open() {
-        if (isSplit()) {
-            CharSequence[] options = {
-                mActivity.getString(R.string.feature_terminal_split_choose_session),
-                mActivity.getString(R.string.feature_terminal_split_focus_other),
-                mActivity.getString(R.string.feature_terminal_split_swap),
-                mActivity.getString(R.string.feature_terminal_split_close)};
-            new MaterialAlertDialogBuilder(mActivity)
-                .setTitle(R.string.feature_terminal_split_title)
-                .setItems(options, (dialog, which) -> {
-                    switch (which) {
-                        case 0: showSessionPicker(); break;
-                        case 1: focusSecondaryPane(false); break;
-                        case 2: swapPanes(); break;
-                        case 3: unsplit(); break;
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        if (mLayout.isSplit()) {
+            showOptionsDialog();
             return;
         }
-
         TerminalView primaryView = getPrimaryView();
         if (primaryView == null || primaryView.getCurrentSession() == null) return;
-        if (getOtherSessions(primaryView.getCurrentSession()).isEmpty()) {
-            // The only session, so show a new one next to it.
-            TerminalSession newSession = createSession();
-            if (newSession != null) split(newSession, true);
-        } else {
-            showSessionPicker();
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return;
+        if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
+            showMaxSessionsDialog();
+            return;
         }
+        // The only session, so show a new one next to it.
+        TerminalSession newSession = createSession();
+        if (newSession != null) split(newSession, true);
     }
 
-    /** Let the user choose the session of the pane without focus, or a new session. */
+    /** Let the user choose the session of the focused pane, or a new session. */
     private void showSessionPicker() {
         TerminalView primaryView = getPrimaryView();
         if (primaryView == null || primaryView.getCurrentSession() == null) return;
@@ -393,10 +349,34 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             .setTitle(R.string.feature_terminal_split_choose_session)
             .setItems(names.toArray(new CharSequence[0]), (dialog, which) -> {
                 if (which < sessions.size()) {
-                    split(sessions.get(which), false);
+                    SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
+                    if (focused != null) setSession(focused, sessions.get(which));
                 } else {
                     TerminalSession newSession = createSession();
-                    if (newSession != null) split(newSession, true);
+                    if (newSession != null) {
+                        SplitTerminalLayout.Leaf focused2 = mLayout.getFocusedLeaf();
+                        if (focused2 != null) split(newSession, false);
+                    }
+                }
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void showOptionsDialog() {
+        CharSequence[] options = {
+            mActivity.getString(R.string.feature_terminal_split_choose_session),
+            mActivity.getString(R.string.feature_terminal_split_focus_next),
+            mActivity.getString(R.string.feature_terminal_split_close_pane),
+            mActivity.getString(R.string.feature_terminal_split_close_all)};
+        new MaterialAlertDialogBuilder(mActivity)
+            .setTitle(R.string.feature_terminal_split_title)
+            .setItems(options, (dialog, which) -> {
+                switch (which) {
+                    case 0: showSessionPicker(); break;
+                    case 1: focusNextPane(); break;
+                    case 2: closeFocusedPane(); break;
+                    case 3: unsplit(); break;
                 }
             })
             .setNegativeButton(android.R.string.cancel, null)
@@ -406,10 +386,12 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     @NonNull
     private static String getSessionName(@Nullable TermuxService service, @NonNull TerminalSession session) {
         int index = service != null ? service.getIndexOfSession(session) : -1;
-        StringBuilder name = new StringBuilder("[").append(index + 1).append("]");
-        if (!TextUtils.isEmpty(session.mSessionName)) name.append(' ').append(session.mSessionName);
+        StringBuilder name = new StringBuilder("[").append(index + 1).append(']');
+        if (!TextUtils.isEmpty(session.mSessionName))
+            name.append(' ').append(session.mSessionName);
         String title = session.getTitle();
-        if (!TextUtils.isEmpty(title)) name.append(TextUtils.isEmpty(session.mSessionName) ? " " : " - ").append(title);
+        if (!TextUtils.isEmpty(title))
+            name.append(TextUtils.isEmpty(session.mSessionName) ? " " : " - ").append(title);
         return name.toString();
     }
 
@@ -424,7 +406,8 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             return null;
         }
 
-        TerminalSession currentSession = mActivity.getCurrentSession();
+        TerminalView primaryView = getPrimaryView();
+        TerminalSession currentSession = primaryView != null ? primaryView.getCurrentSession() : null;
         String workingDirectory = currentSession != null ? currentSession.getCwd() :
             mActivity.getProperties().getDefaultWorkingDirectory();
         TermuxSession termuxSession = service.createTermuxSession(null, null, null, workingDirectory, false, null);
@@ -432,8 +415,6 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         mActivity.termuxSessionListNotifyUpdated();
         return termuxSession.getTerminalSession();
     }
-
-
 
     private boolean isSessionAlive(@NonNull TerminalSession session) {
         TermuxService service = mActivity.getTermuxService();
@@ -453,7 +434,7 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         return sessions;
     }
 
-    /** Find a session to show in the pane without focus, the one after {@code exclude} if possible. */
+    /** Find a session to show in a pane, the one after {@code exclude} if possible. */
     @Nullable
     private TerminalSession findOtherSession(@Nullable TerminalSession exclude) {
         TermuxService service = mActivity.getTermuxService();
@@ -461,40 +442,60 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         List<TerminalSession> sessions = getOtherSessions(exclude);
         if (sessions.isEmpty()) return null;
         int index = exclude != null ? service.getIndexOfSession(exclude) : -1;
-        // The session after the excluded one in the drawer, or the last one.
-        return index >= 0 && index < sessions.size() ? sessions.get(index) : sessions.get(sessions.size() - 1);
+        return index >= 0 && index < sessions.size() ? sessions.get(index) :
+            sessions.get(sessions.size() - 1);
+    }
+
+    /** The secondary (non-focus) view of {@code leaf}, creating it on first use. */
+    @Nullable
+    private TerminalView secondaryView(@NonNull SplitTerminalLayout.Leaf leaf) {
+        View view = leaf.view;
+        if (view instanceof TerminalView) return (TerminalView) view;
+        if (view != null) return null;
+        return createSecondaryView(leaf);
     }
 
     @NonNull
-    private TerminalView getOrCreateSecondaryView() {
-        if (mSecondaryView == null) {
-            mSecondaryView = (TerminalView) LayoutInflater.from(mActivity).inflate(R.layout.feature_terminal_split_pane, mLayout, false);
-            SplitPaneViewClient client = new SplitPaneViewClient(mActivity, this);
-            client.setView(mSecondaryView);
-            mSecondaryView.setTerminalViewClient(client);
-            // The window background is the one of the session of the primary view.
-            mSecondaryView.setDrawTerminalBackgroundColor(true);
-        }
+    private TerminalView createSecondaryView(@NonNull SplitTerminalLayout.Leaf leaf) {
+        TerminalView view = (TerminalView) LayoutInflater.from(mActivity)
+            .inflate(R.layout.feature_terminal_split_pane, mLayout, false);
+        SplitPaneViewClient client = new SplitPaneViewClient(mActivity, this, leaf);
+        client.setView(view);
+        view.setTerminalViewClient(client);
+        // The window background is the one of the session of the primary view.
+        view.setDrawTerminalBackgroundColor(true);
         TerminalView primaryView = getPrimaryView();
-        if (primaryView != null && primaryView.mRenderer != null) mSecondaryView.setRenderer(primaryView.mRenderer);
-        return mSecondaryView;
+        if (primaryView != null && primaryView.mRenderer != null)
+            view.setRenderer(primaryView.mRenderer);
+        return view;
     }
 
-    @NonNull
-    private SplitDividerView getOrCreateDivider() {
-        if (mDivider == null) mDivider = new SplitDividerView(mActivity, this);
-        return mDivider;
+    private void detachSession(@NonNull TerminalView view) {
+        view.attachSession(null);
     }
+
+    /** Keep the text size, typeface and background image of every secondary view the same as of
+     *  the primary view. */
+    private final android.view.ViewTreeObserver.OnPreDrawListener mRendererSyncListener = () -> {
+        syncRenderer();
+        return true;
+    };
 
     private void syncRenderer() {
         TerminalView primaryView = getPrimaryView();
-        if (!isSplit() || primaryView == null) return;
-        if (primaryView.mRenderer != null && mSecondaryView.mRenderer != primaryView.mRenderer)
-            mSecondaryView.setRenderer(primaryView.mRenderer);
-        // Show the Theme Studio background image in both panes.
-        if (mSecondaryView.getTerminalBackgroundImage() != primaryView.getTerminalBackgroundImage()
-            || mSecondaryView.getTerminalBackgroundAlpha() != primaryView.getTerminalBackgroundAlpha())
-            mSecondaryView.setTerminalBackgroundImage(primaryView.getTerminalBackgroundImage(), primaryView.getTerminalBackgroundAlpha());
+        if (!mLayout.isSplit() || primaryView == null) return;
+        for (int i = 0; i < mLayout.getLeaves().size(); i++) {
+            SplitTerminalLayout.Leaf leaf = mLayout.getLeaves().get(i);
+            if (leaf == mLayout.getFocusedLeaf()) continue;
+            TerminalView view = secondaryView(leaf);
+            if (view == null || view.mRenderer == null) continue;
+            if (primaryView.mRenderer != null && view.mRenderer != primaryView.mRenderer)
+                view.setRenderer(primaryView.mRenderer);
+            if (view.getTerminalBackgroundImage() != primaryView.getTerminalBackgroundImage()
+                || view.getTerminalBackgroundAlpha() != primaryView.getTerminalBackgroundAlpha())
+                view.setTerminalBackgroundImage(primaryView.getTerminalBackgroundImage(),
+                    primaryView.getTerminalBackgroundAlpha());
+        }
     }
 
     private void addRendererSyncListener() {
@@ -509,14 +510,225 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         mRendererSyncListenerAdded = false;
     }
 
+    // ------------------------------------------------------------------ persistence
+
     private void saveState() {
-        TerminalSession secondarySession = getSecondarySession();
-        mPreferences.edit()
-            .putBoolean(KEY_ENABLED, isSplit())
-            .putFloat(KEY_RATIO, mLayout.getRatio())
-            .putInt(KEY_PRIMARY_PANE, mLayout.getPrimaryPane())
-            .putString(KEY_SECONDARY_SESSION, secondarySession != null ? secondarySession.mHandle : null)
-            .apply();
+        if (!mLayout.isSplit()) {
+            mPreferences.edit().remove(KEY_TREE).apply();
+            removeRendererSyncListener();
+            return;
+        }
+        addRendererSyncListener();
+
+        List<SplitTerminalLayout.Leaf> leaves = mLayout.getLeaves();
+        int focusedIndex = leaves.indexOf(mLayout.getFocusedLeaf());
+        try {
+            JSONObject tree = new JSONObject();
+            tree.put("v", 1);
+            tree.put("f", focusedIndex);
+            tree.put("r", writeNode(mLayout.getRoot()));
+            mPreferences.edit().putString(KEY_TREE, tree.toString()).apply();
+        } catch (JSONException e) {
+            Logger.logDebug(LOG_TAG, "Failed to save split state", e);
+        }
     }
 
+    private void restoreState() {
+        String json = mPreferences.getString(KEY_TREE, null);
+        if (json == null) return;
+        try {
+            JSONObject tree = new JSONObject(json);
+            int version = tree.getInt("v");
+            if (version != 1) return;
+            int focusedIndex = tree.getInt("f");
+            SplitTerminalLayout.Node root = readNode(tree.getJSONObject("r"));
+            if (!(root instanceof SplitTerminalLayout.Node)) return;
+            applyTree(root, focusedIndex);
+        } catch (JSONException e) {
+            Logger.logDebug(LOG_TAG, "Failed to restore split state", e);
+        }
+    }
+
+    /**
+     * Rebuild the split tree to match {@code root}, then show the persisted session in every pane
+     * and move the focus to {@code focusedIndex}.
+     */
+    @MainThread
+    private void applyTree(@NonNull SplitTerminalLayout.Node root, int focusedIndex) {
+        if (mLayout.isSplit()) unsplit();
+        TerminalView primaryView = getPrimaryView();
+        if (primaryView == null || primaryView.getCurrentSession() == null) return;
+
+        SplitTerminalLayout.Leaf rootLeaf = null;
+        if (mLayout.getRoot() instanceof SplitTerminalLayout.Leaf)
+            rootLeaf = (SplitTerminalLayout.Leaf) mLayout.getRoot();
+        if (rootLeaf == null) return;
+        buildTree(root, rootLeaf);
+
+        List<SplitTerminalLayout.Leaf> leaves = mLayout.getLeaves();
+        if (leaves.isEmpty()) return;
+        if (focusedIndex < 0 || focusedIndex >= leaves.size()) focusedIndex = 0;
+        SplitTerminalLayout.Leaf focused = leaves.get(focusedIndex);
+
+        // Collect the persisted session handle per leaf (depth-first order matches getLeaves).
+        List<String> handles = new ArrayList<>();
+        collectHandles(root, handles);
+
+        // Move the focus to the persisted leaf, then assign each persisted session to its pane.
+        if (focused != mLayout.getFocusedLeaf())
+            mLayout.focusLeaf(focused);
+
+        TerminalSession primarySession = primaryView.getCurrentSession();
+        for (int i = 0; i < leaves.size(); i++) {
+            SplitTerminalLayout.Leaf leaf = leaves.get(i);
+            String handle = i < handles.size() ? handles.get(i) : null;
+            TerminalSession session = handle != null ? findSessionByHandle(handle) : null;
+            if (leaf == focused) {
+                if (session != null && session != primarySession)
+                    setPrimarySession(session);
+            } else {
+                TerminalView view = secondaryView(leaf);
+                if (view == null) continue;
+                TerminalSession current = view.getCurrentSession();
+                if (session != null && session != current)
+                    view.attachSession(session);
+                else if (session == null && current != null)
+                    view.attachSession(null);
+                view.onScreenUpdated();
+            }
+        }
+        saveState();
+        if (mListener != null) mListener.onFocusedPaneChanged();
+    }
+
+    /**
+     * Recursively build the layout tree to match {@code node}, starting from {@code leaf} which is
+     * the layout leaf that corresponds to {@code node}.
+     */
+    private void buildTree(@NonNull SplitTerminalLayout.Node node,
+                           @NonNull SplitTerminalLayout.Leaf leaf) {
+        if (!(node instanceof SplitTerminalLayout.Branch)) return;
+        SplitTerminalLayout.Branch branch = (SplitTerminalLayout.Branch) node;
+        SplitTerminalLayout.Leaf second;
+        if (leaf.mParent == null) {
+            // leaf is the root: turn it into a branch.
+            second = mLayout.splitRoot(branch.orientation, false);
+        } else {
+            second = mLayout.splitLeaf(leaf, branch.orientation, false);
+        }
+        if (second == null) return;
+        SplitTerminalLayout.Leaf first = leaf;
+        SplitTerminalLayout.Branch layoutBranch = first.mParent;
+        if (layoutBranch == null) return;
+        layoutBranch.orientation = branch.orientation;
+        layoutBranch.weights.clear();
+        for (int i = 0; i < branch.weights.size(); i++)
+            layoutBranch.weights.add(branch.weights.get(i));
+        while (layoutBranch.weights.size() < branch.children.size())
+            layoutBranch.weights.add(0.5f);
+        buildTree(branch.children.get(0), first);
+        buildTree(branch.children.get(1), second);
+    }
+
+    private void collectHandles(@NonNull SplitTerminalLayout.Node node,
+                                @NonNull List<String> handles) {
+        if (node instanceof SplitTerminalLayout.Leaf) {
+            SplitTerminalLayout.Leaf leaf = (SplitTerminalLayout.Leaf) node;
+            handles.add(leaf.mSessionHandle);
+        } else {
+            SplitTerminalLayout.Branch branch = (SplitTerminalLayout.Branch) node;
+            for (int i = 0; i < branch.children.size(); i++)
+                collectHandles(branch.children.get(i), handles);
+        }
+    }
+
+    @Nullable
+    private TerminalSession findSessionByHandle(@Nullable String handle) {
+        if (handle == null) return null;
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return null;
+        return service.getTerminalSessionForHandle(handle);
+    }
+
+    private JSONObject writeNode(@NonNull SplitTerminalLayout.Node node) throws JSONException {
+        if (node instanceof SplitTerminalLayout.Leaf) {
+            SplitTerminalLayout.Leaf leaf = (SplitTerminalLayout.Leaf) node;
+            JSONObject o = new JSONObject();
+            o.put("t", "l");
+            o.put("s", handleOf(getSession(leaf)));
+            return o;
+        }
+        SplitTerminalLayout.Branch branch = (SplitTerminalLayout.Branch) node;
+        JSONObject o = new JSONObject();
+        o.put("t", "b");
+        o.put("o", branch.orientation == SplitTerminalLayout.Orientation.HORIZONTAL ? "H" : "V");
+        JSONArray weights = new JSONArray();
+        for (int i = 0; i < branch.weights.size(); i++)
+            weights.put(branch.weights.get(i));
+        o.put("w", weights);
+        JSONArray children = new JSONArray();
+        for (int i = 0; i < branch.children.size(); i++)
+            children.put(writeNode(branch.children.get(i)));
+        o.put("c", children);
+        return o;
+    }
+
+    @Nullable
+    private static SplitTerminalLayout.Node readNode(@NonNull JSONObject o)
+            throws JSONException {
+        String type = o.getString("t");
+        if ("l".equals(type)) {
+            SplitTerminalLayout.Leaf leaf = new SplitTerminalLayout.Leaf();
+            String handle = o.optString("s", null);
+            if (!TextUtils.isEmpty(handle))
+                leaf.mSessionHandle = handle;
+            return leaf;
+        }
+        if ("b".equals(type)) {
+            SplitTerminalLayout.Branch branch = new SplitTerminalLayout.Branch(
+                "H".equals(o.optString("o", "V")) ?
+                    SplitTerminalLayout.Orientation.HORIZONTAL :
+                    SplitTerminalLayout.Orientation.VERTICAL);
+            JSONArray weights = o.optJSONArray("w");
+            if (weights != null) {
+                for (int i = 0; i < weights.length(); i++)
+                    branch.weights.add((float) weights.optDouble(i, 0.5));
+            }
+            JSONArray children = o.getJSONArray("c");
+            for (int i = 0; i < children.length(); i++) {
+                SplitTerminalLayout.Node child = readNode(children.getJSONObject(i));
+                branch.children.add(child);
+                child.mParent = branch;
+            }
+            return branch;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String handleOf(@Nullable TerminalSession session) {
+        return session != null ? session.mHandle : null;
+    }
+
+    // ------------------------------------------------------------------ SplitTerminalLayout.Listener
+
+    @Override
+    public void onPaneTapped(@NonNull SplitTerminalLayout.Leaf leaf) {
+        focusLeaf(leaf);
+    }
+
+    @Override
+    public void onDividerClicked(@NonNull SplitDividerView divider) {
+        showOptionsDialog();
+    }
+
+    @Override
+    public void onDividerCommitted(@NonNull SplitDividerView divider, float delta) {
+        saveState();
+    }
+
+    private void showMaxSessionsDialog() {
+        new MaterialAlertDialogBuilder(mActivity).setTitle(R.string.title_max_terminals_reached)
+            .setMessage(R.string.msg_max_terminals_reached).setPositiveButton(android.R.string.ok, null).show();
+    }
 }

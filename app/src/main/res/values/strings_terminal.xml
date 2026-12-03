@@ -45,11 +45,11 @@
 
     <!-- Split screen -->
     <string name="feature_terminal_split_title">Split screen</string>
-    <string name="feature_terminal_split_summary">Show two sessions side by side or one above the other</string>
-    <string name="feature_terminal_split_choose_session">Session in other pane…</string>
-    <string name="feature_terminal_split_focus_other">Type in other pane</string>
-    <string name="feature_terminal_split_swap">Swap panes</string>
-    <string name="feature_terminal_split_close">Close split screen</string>
+    <string name="feature_terminal_split_summary">Show sessions side by side or stacked in multiple panes</string>
+    <string name="feature_terminal_split_choose_session">Session in this pane…</string>
+    <string name="feature_terminal_split_focus_next">Type in next pane</string>
+    <string name="feature_terminal_split_close_pane">Close this pane</string>
+    <string name="feature_terminal_split_close_all">Close split screen</string>
     <string name="feature_terminal_split_new_session">New session</string>
     <string name="feature_terminal_split_divider">Split screen divider. Drag to resize the panes, tap for options.</string>
 

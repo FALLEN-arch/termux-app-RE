@@ -10,19 +10,22 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.view.TerminalView;
 
 /**
- * The client of the terminal view of the other pane of the split screen. The view only shows its
+ * The client of a secondary terminal view of a pane of the split screen. The view only shows its
  * session and can be scrolled, since input goes to the terminal view of the activity. A long press
- * moves the focus to the pane, like a tap does, see {@link SplitTerminalLayout}.
+ * moves the focus to the pane.
  */
 final class SplitPaneViewClient extends TermuxTerminalViewClientBase {
 
     private final TermuxActivity mActivity;
     private final SplitScreenController mController;
+    private final SplitTerminalLayout.Leaf mLeaf;
     private TerminalView mView;
 
-    SplitPaneViewClient(@NonNull TermuxActivity activity, @NonNull SplitScreenController controller) {
+    SplitPaneViewClient(@NonNull TermuxActivity activity, @NonNull SplitScreenController controller,
+                        @NonNull SplitTerminalLayout.Leaf leaf) {
         mActivity = activity;
         mController = controller;
+        mLeaf = leaf;
     }
 
     void setView(@NonNull TerminalView view) {
@@ -37,7 +40,7 @@ final class SplitPaneViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onLongPress(MotionEvent event) {
-        mController.focusSecondaryPane(true);
+        mController.focusLeaf(mLeaf);
         return true;
     }
 

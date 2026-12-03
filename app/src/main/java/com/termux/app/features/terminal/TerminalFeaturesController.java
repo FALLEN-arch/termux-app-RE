@@ -116,11 +116,15 @@ public final class TerminalFeaturesController {
             return true;
         }
 
-        // Ctrl+Shift+O: type in the other pane of the split screen.
-        if (event.getKeyCode() == KeyEvent.KEYCODE_O && event.isCtrlPressed() && event.isShiftPressed() && !event.isAltPressed()
-            && mSplitScreenController.isSplit()) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-                mSplitScreenController.focusSecondaryPane(false);
+        // Ctrl+Shift+O: move the focus to the next pane of the split screen, or open the split
+        // screen with a new session next to the current one.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_O && event.isCtrlPressed() && event.isShiftPressed() && !event.isAltPressed()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (mSplitScreenController.isSplit())
+                    mSplitScreenController.focusNextPane();
+                else
+                    mSplitScreenController.open();
+            }
             return true;
         }
         return false;

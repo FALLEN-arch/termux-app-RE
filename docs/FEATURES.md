@@ -205,21 +205,21 @@ Terminal search finds text in visible output and scrollback, highlights matches 
 
 ### Split screen
 
-Split screen shows two terminal sessions side by side or one above the other, depending on the available screen space. Each pane keeps its own running session.
+Split screen shows any number of terminal sessions side by side or stacked, depending on the available screen space, like Kitty's split layout. Each pane keeps its own running session and its own size. Panes can be nested: split a pane again to divide it further.
 
-**Open:** **Tools → Split screen**, or press `Ctrl+Shift+O`.
+**Open:** **Tools → Split screen**, or press `Ctrl+Shift+O` (cycles the focus through the panes when already split, otherwise opens a new pane next to the current one).
 
 **Main actions:**
 
-- Choose an existing session or create a new one for the second pane.
-- Tap a pane to focus it and drag the divider to resize the panes.
-- Use the divider or **Tools** options to choose a session, focus the other pane, swap panes or close the split.
+- Choose an existing session or create a new one for a pane.
+- Tap a pane to focus it and drag a divider to resize the adjacent panes.
+- Use the divider or **Tools** options to choose a session, focus the next pane, close a pane or close the whole split.
 
-**Shortcuts:** `Ctrl+Shift+O` opens split screen.
+**Shortcuts:** `Ctrl+Shift+O` moves the focus to the next pane, or opens split screen.
 
-**Related settings:** The split ratio and secondary session are saved when session restoration is enabled.
+**Related settings:** The split layout and the sessions of the panes are saved when session restoration is enabled.
 
-**Limits:** Closing the split does not close the other session. The eight-session limit still applies.
+**Limits:** Closing a pane does not close its session. The eight-session limit still applies.
 
 ### Enhanced copy and paste
 

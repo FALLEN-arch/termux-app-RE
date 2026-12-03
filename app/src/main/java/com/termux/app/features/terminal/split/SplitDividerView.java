@@ -9,7 +9,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 
@@ -17,19 +16,23 @@ import com.google.android.material.color.MaterialColors;
 import com.termux.R;
 
 /**
- * The divider between the panes of a {@link SplitTerminalLayout}, with a drag handle. Dragging it
- * moves it and sets the sizes of the panes when released, so the sessions are resized only once.
- * Tapping it shows the split screen options.
+ * A divider between two adjacent panes of a {@link SplitTerminalLayout}, with a drag handle.
+ * Dragging it moves it and resizes the two adjacent panes when released. Tapping it shows the split
+ * screen options. The divider is drawn along the axis of its branch: vertical when the panes are
+ * side by side, horizontal when they are stacked.
  */
 @SuppressLint("ViewConstructor")
 final class SplitDividerView extends View {
 
     interface Listener {
-        /** Called when the divider was dragged so the first pane has {@code ratio} of the size. */
-        void onDividerDragged(float ratio);
+        /** The divider was dragged by {@code delta} pixels along the branch axis. */
+        void onDrag(float delta);
 
-        /** Called when the divider was tapped. */
-        void onDividerClicked(@NonNull View divider);
+        /** The divider drag was committed with {@code delta} pixels along the branch axis. */
+        void onCommit(float delta);
+
+        /** The divider was tapped. */
+        void onClick();
     }
 
     private final Listener mListener;
@@ -42,13 +45,14 @@ final class SplitDividerView extends View {
     private final float mHandleThickness;
     private final int mTouchSlop;
 
-    private boolean mSideBySide;
+    private final SplitTerminalLayout.Orientation mOrientation;
     private float mDownRawPosition;
     private boolean mDragging;
 
-    SplitDividerView(@NonNull Context context, @NonNull Listener listener) {
+    SplitDividerView(@NonNull Context context,
+                     @NonNull SplitTerminalLayout.Orientation orientation) {
         super(context);
-        mListener = listener;
+        mOrientation = orientation;
         float density = getResources().getDisplayMetrics().density;
         int size = Math.round(12 * density);
         setMinimumWidth(size);
@@ -57,7 +61,8 @@ final class SplitDividerView extends View {
         mHandleThickness = 4 * density;
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
-        mBackgroundPaint.setColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurfaceContainerHigh, 0xFF303030));
+        mBackgroundPaint.setColor(MaterialColors.getColor(context,
+            com.google.android.material.R.attr.colorSurfaceContainerHigh, 0xFF303030));
         mHandleColor = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOutline, 0xFF909090);
         mDraggingHandleColor = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFFFFFFFF);
         mHandlePaint.setColor(mHandleColor);
@@ -66,11 +71,9 @@ final class SplitDividerView extends View {
         setFocusable(false);
     }
 
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        // A divider between panes side by side is vertical.
-        mSideBySide = h > w;
+    /** Whether the panes this divider separates are side by side. */
+    boolean isSideBySide() {
+        return mOrientation == SplitTerminalLayout.Orientation.HORIZONTAL;
     }
 
     @Override
@@ -78,10 +81,14 @@ final class SplitDividerView extends View {
         int width = getWidth(), height = getHeight();
         canvas.drawRect(0, 0, width, height, mBackgroundPaint);
         float centerX = width / 2f, centerY = height / 2f;
-        if (mSideBySide) {
-            mHandleRect.set(centerX - mHandleThickness / 2, centerY - mHandleLength / 2, centerX + mHandleThickness / 2, centerY + mHandleLength / 2);
+        if (isSideBySide()) {
+            // Vertical divider: a vertical handle.
+            mHandleRect.set(centerX - mHandleThickness / 2, centerY - mHandleLength / 2,
+                centerX + mHandleThickness / 2, centerY + mHandleLength / 2);
         } else {
-            mHandleRect.set(centerX - mHandleLength / 2, centerY - mHandleThickness / 2, centerX + mHandleLength / 2, centerY + mHandleThickness / 2);
+            // Horizontal divider: a horizontal handle.
+            mHandleRect.set(centerX - mHandleLength / 2, centerY - mHandleThickness / 2,
+                centerX + mHandleLength / 2, centerY + mHandleThickness / 2);
         }
         mHandlePaint.setColor(mDragging ? mDraggingHandleColor : mHandleColor);
         canvas.drawRoundRect(mHandleRect, mHandleThickness / 2, mHandleThickness / 2, mHandlePaint);
@@ -90,12 +97,11 @@ final class SplitDividerView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        float rawPosition = mSideBySide ? event.getRawX() : event.getRawY();
+        float rawPosition = isSideBySide() ? event.getRawX() : event.getRawY();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                // Leave swipes from the left edge to the drawer, which opens from there. The
-                // middle of that edge is excluded from the back gesture for it, see TermuxActivity.
-                if (!mSideBySide && event.getX() < 24 * getResources().getDisplayMetrics().density)
+                // Leave swipes from the left edge to the navigation drawer, which opens from there.
+                if (!isSideBySide() && event.getX() < 24 * getResources().getDisplayMetrics().density)
                     return false;
                 mDownRawPosition = rawPosition;
                 mDragging = false;
@@ -108,20 +114,23 @@ final class SplitDividerView extends View {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                     invalidate();
                 }
-                if (mDragging) setDragOffset(delta);
+                if (mDragging) {
+                    mListener.onDrag(delta);
+                }
                 return true;
             }
             case MotionEvent.ACTION_UP:
                 if (mDragging) {
-                    float ratio = getRatioForOffset(rawPosition - mDownRawPosition);
-                    resetDrag();
-                    mListener.onDividerDragged(ratio);
+                    mDragging = false;
+                    invalidate();
+                    mListener.onCommit(rawPosition - mDownRawPosition);
                 } else {
                     performClick();
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                resetDrag();
+                mDragging = false;
+                invalidate();
                 return true;
             default:
                 return true;
@@ -131,39 +140,7 @@ final class SplitDividerView extends View {
     @Override
     public boolean performClick() {
         super.performClick();
-        mListener.onDividerClicked(this);
+        mListener.onClick();
         return true;
     }
-
-    private void resetDrag() {
-        mDragging = false;
-        setTranslationX(0);
-        setTranslationY(0);
-        invalidate();
-    }
-
-    /** Move the divider by {@code offset}, kept within the min pane sizes. */
-    private void setDragOffset(float offset) {
-        ViewGroup parent = (ViewGroup) getParent();
-        if (parent == null) return;
-        float position = (mSideBySide ? getLeft() : getTop()) + offset;
-        float total = mSideBySide ? parent.getWidth() : parent.getHeight();
-        float min = total * SplitTerminalLayout.MIN_PANE_FRACTION;
-        float max = total - (mSideBySide ? getWidth() : getHeight()) - min;
-        position = Math.max(min, Math.min(max, position));
-        if (mSideBySide) setTranslationX(position - getLeft());
-        else setTranslationY(position - getTop());
-    }
-
-    /** Get the size fraction of the first pane if the divider is moved by {@code offset}. */
-    private float getRatioForOffset(float offset) {
-        ViewGroup parent = (ViewGroup) getParent();
-        if (parent == null) return 0.5f;
-        float size = mSideBySide ? getWidth() : getHeight();
-        float available = (mSideBySide ? parent.getWidth() : parent.getHeight()) - size;
-        if (available <= 0) return 0.5f;
-        float position = (mSideBySide ? getLeft() : getTop()) + offset;
-        return position / available;
-    }
-
 }
