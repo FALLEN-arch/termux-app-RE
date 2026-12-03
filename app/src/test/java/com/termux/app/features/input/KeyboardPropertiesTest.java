@@ -8,7 +8,6 @@ import com.termux.shared.termux.extrakeys.ExtraKeysInfo;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 
 import org.json.JSONArray;
-import org.json.JSONObject;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -45,10 +44,29 @@ public class KeyboardPropertiesTest {
         String[] layout = InputFiles.keyboardLayout(original);
         JSONArray matrix = new JSONArray(layout[0]);
         assertEquals(2, matrix.length());
-        // The default has object keys, like {key: '-', popup: '|'}.
-        JSONObject minus = matrix.getJSONArray(0).getJSONObject(2);
-        assertEquals("-", minus.getString("key"));
-        assertEquals("|", minus.getString("popup"));
+        // 8 keys per row, all plain strings (Shift added, reorganized).
+        assertEquals(8, matrix.getJSONArray(0).length());
+        assertEquals(8, matrix.getJSONArray(1).length());
+
+        // Row 0: ESC, TAB, CTRL, ALT, SHIFT, /, -, HOME
+        assertEquals("ESC", matrix.getJSONArray(0).getString(0));
+        assertEquals("TAB", matrix.getJSONArray(0).getString(1));
+        assertEquals("CTRL", matrix.getJSONArray(0).getString(2));
+        assertEquals("ALT", matrix.getJSONArray(0).getString(3));
+        assertEquals("SHIFT", matrix.getJSONArray(0).getString(4));
+        assertEquals("/", matrix.getJSONArray(0).getString(5));
+        assertEquals("-", matrix.getJSONArray(0).getString(6));
+        assertEquals("HOME", matrix.getJSONArray(0).getString(7));
+
+        // Row 1: UP, DOWN, LEFT, RIGHT, END, PGUP, PGDN, ENTER
+        assertEquals("UP", matrix.getJSONArray(1).getString(0));
+        assertEquals("DOWN", matrix.getJSONArray(1).getString(1));
+        assertEquals("LEFT", matrix.getJSONArray(1).getString(2));
+        assertEquals("RIGHT", matrix.getJSONArray(1).getString(3));
+        assertEquals("END", matrix.getJSONArray(1).getString(4));
+        assertEquals("PGUP", matrix.getJSONArray(1).getString(5));
+        assertEquals("PGDN", matrix.getJSONArray(1).getString(6));
+        assertEquals("ENTER", matrix.getJSONArray(1).getString(7));
 
         Properties properties = new Properties();
         properties.load(
@@ -75,6 +93,5 @@ public class KeyboardPropertiesTest {
                 if (a.getPopup() != null) assertEquals(a.getPopup().getKey(), b.getPopup().getKey());
             }
         }
-        assertEquals("|", saved.getMatrix()[0][2].getPopup().getKey());
     }
 }
