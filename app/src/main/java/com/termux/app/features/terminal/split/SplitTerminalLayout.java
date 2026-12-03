@@ -91,6 +91,9 @@ public final class SplitTerminalLayout extends ViewGroup {
     /** Fraction of the branch the maximized pane gets. */
     static final float MAXIMIZED_WEIGHT = 0.8f;
 
+    /** Dim overlay drawn on panes without the input focus, so the focused pane stands out. */
+    static final int SCRIM_COLOR = 0x40000000;
+
     @Nullable private Node mRoot;
     @Nullable private Leaf mFocusedLeaf;
     @Nullable private Leaf mMaximizedLeaf;
@@ -117,7 +120,7 @@ public final class SplitTerminalLayout extends ViewGroup {
         super(context, attrs);
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         // Dim the panes without the input focus.
-        mScrimPaint.setColor(0x47000000);
+        mScrimPaint.setColor(SCRIM_COLOR);
         setWillNotDraw(true);
     }
 

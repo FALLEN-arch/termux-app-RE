@@ -44,6 +44,7 @@ final class SplitDividerView extends View {
     private final Paint mHandlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mHandleRect = new RectF();
     private final int mHandleColor;
+    private final int mPressedHandleColor;
     private final int mDraggingHandleColor;
     private final float mHandleLength;
     private final float mHandleThickness;
@@ -52,22 +53,26 @@ final class SplitDividerView extends View {
     private final SplitTerminalLayout.Orientation mOrientation;
     private float mDownRawPosition;
     private boolean mDragging;
+    private boolean mPressed;
 
     SplitDividerView(@NonNull Context context,
                      @NonNull SplitTerminalLayout.Orientation orientation) {
         super(context);
         mOrientation = orientation;
         float density = getResources().getDisplayMetrics().density;
-        int size = Math.round(12 * density);
+        // A slim divider track so panes feel close together, with a larger handle that's easy to grab.
+        int size = Math.round(8 * density);
         setMinimumWidth(size);
         setMinimumHeight(size);
-        mHandleLength = 32 * density;
-        mHandleThickness = 4 * density;
+        mHandleLength = 40 * density;
+        mHandleThickness = 6 * density;
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
         mBackgroundPaint.setColor(MaterialColors.getColor(context,
-            com.google.android.material.R.attr.colorSurfaceContainerHigh, 0xFF303030));
-        mHandleColor = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOutline, 0xFF909090);
+            com.google.android.material.R.attr.colorSurfaceContainer, 0xFF2A2A2A));
+        mHandleColor = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOutline, 0xFF606060);
+        mPressedHandleColor = MaterialColors.getColor(context,
+            com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF909090);
         mDraggingHandleColor = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFFFFFFFF);
         mHandlePaint.setColor(mHandleColor);
 
@@ -94,7 +99,9 @@ final class SplitDividerView extends View {
             mHandleRect.set(centerX - mHandleLength / 2, centerY - mHandleThickness / 2,
                 centerX + mHandleLength / 2, centerY + mHandleThickness / 2);
         }
-        mHandlePaint.setColor(mDragging ? mDraggingHandleColor : mHandleColor);
+        mHandlePaint.setColor(mDragging
+            ? mDraggingHandleColor
+            : mPressed ? mPressedHandleColor : mHandleColor);
         canvas.drawRoundRect(mHandleRect, mHandleThickness / 2, mHandleThickness / 2, mHandlePaint);
     }
 
@@ -109,6 +116,8 @@ final class SplitDividerView extends View {
                     return false;
                 mDownRawPosition = rawPosition;
                 mDragging = false;
+                mPressed = true;
+                invalidate();
                 getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             case MotionEvent.ACTION_MOVE: {
@@ -124,6 +133,7 @@ final class SplitDividerView extends View {
                 return true;
             }
             case MotionEvent.ACTION_UP:
+                mPressed = false;
                 if (mDragging) {
                     mDragging = false;
                     invalidate();
@@ -133,6 +143,7 @@ final class SplitDividerView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                mPressed = false;
                 mDragging = false;
                 invalidate();
                 return true;
