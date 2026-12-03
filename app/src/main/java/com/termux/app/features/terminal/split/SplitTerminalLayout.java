@@ -202,8 +202,18 @@ public final class SplitTerminalLayout extends ViewGroup {
         Leaf second = new Leaf();
         branch.children.add(first);
         branch.children.add(second);
-        branch.weights.add(0.5f);
-        branch.weights.add(0.5f);
+        // Auto-size: the pane that keeps the focus takes most of the space,
+        // the new pane gets a reasonable strip. Looks good on portrait where
+        // side-by-side splits are cramped.
+        float focusedWeight = 0.6f;
+        float unfocusedWeight = 1.0f - focusedWeight;
+        if (focusNewPane) {
+            branch.weights.add(unfocusedWeight); // first
+            branch.weights.add(focusedWeight);   // second gets the focus
+        } else {
+            branch.weights.add(focusedWeight);   // first keeps the focus
+            branch.weights.add(unfocusedWeight); // second
+        }
         first.mParent = branch;
         second.mParent = branch;
         View view = root.view; // the primary view
@@ -241,8 +251,18 @@ public final class SplitTerminalLayout extends ViewGroup {
         Leaf second = new Leaf();
         branch.children.add(first);
         branch.children.add(second);
-        branch.weights.add(0.5f);
-        branch.weights.add(0.5f);
+        // Auto-size: the pane that keeps the focus takes most of the space,
+        // the new pane gets a reasonable strip. Looks good on portrait where
+        // side-by-side splits are cramped.
+        float focusedWeight = 0.6f;
+        float unfocusedWeight = 1.0f - focusedWeight;
+        if (focusNewPane) {
+            branch.weights.add(unfocusedWeight); // first
+            branch.weights.add(focusedWeight);   // second gets the focus
+        } else {
+            branch.weights.add(focusedWeight);   // first keeps the focus
+            branch.weights.add(unfocusedWeight); // second
+        }
         first.mParent = branch;
         second.mParent = branch;
         View view = leaf.view;
