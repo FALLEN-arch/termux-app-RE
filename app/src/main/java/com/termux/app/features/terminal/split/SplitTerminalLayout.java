@@ -1,6 +1,7 @@
 package com.termux.app.features.terminal.split;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
