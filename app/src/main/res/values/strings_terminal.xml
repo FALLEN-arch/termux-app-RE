@@ -54,5 +54,6 @@
     <string name="feature_terminal_split_restore_panes">Restore pane sizes</string>
     <string name="feature_terminal_split_new_session">New session</string>
     <string name="feature_terminal_split_divider">Split screen divider. Drag to resize the panes, tap for options.</string>
+    <string name="msg_max_panes_reached">You can have up to 4 panes in the split screen.</string>
 
 </resources>

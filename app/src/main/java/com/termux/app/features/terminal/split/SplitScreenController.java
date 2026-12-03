@@ -51,6 +51,9 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     /** Same limit as {@link com.termux.app.terminal.TermuxTerminalSessionActivityClient}. */
     private static final int MAX_SESSIONS = 8;
 
+    /** Maximum number of panes in the split screen. */
+    private static final int MAX_PANES = 4;
+
     private static final int MENU_CHOOSE_SESSION = 1;
     private static final int MENU_FOCUS_NEXT = 2;
     private static final int MENU_CLOSE_PANE = 3;
@@ -135,6 +138,11 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
 
         TerminalSession currentSession = primaryView.getCurrentSession();
         if (currentSession == null || session == currentSession) return;
+
+        if (mLayout.getLeaves().size() >= MAX_PANES) {
+            showMaxPanesDialog();
+            return;
+        }
 
         SplitTerminalLayout.Leaf empty;
         if (!mLayout.isSplit()) {
@@ -759,5 +767,13 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     private void showMaxSessionsDialog() {
         new MaterialAlertDialogBuilder(mActivity).setTitle(R.string.title_max_terminals_reached)
             .setMessage(R.string.msg_max_terminals_reached).setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private void showMaxPanesDialog() {
+        new MaterialAlertDialogBuilder(mActivity)
+            .setTitle(R.string.feature_terminal_split_title)
+            .setMessage(R.string.msg_max_panes_reached)
+            .setPositiveButton(android.R.string.ok, null)
+            .show();
     }
 }

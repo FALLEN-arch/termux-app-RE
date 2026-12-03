@@ -1,7 +1,6 @@
 package com.termux.app.features.terminal.split;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -180,11 +179,11 @@ public final class SplitTerminalLayout extends ViewGroup {
         requestLayout();
     }
 
-    /** The orientation to use for a new split on the current screen. */
+    /** The orientation to use for a new split on the current screen. Always side by side so panes
+     *  work well in portrait too. */
     @NonNull
     public static Orientation defaultOrientation(@NonNull Context context) {
-        return context.getResources().getConfiguration().orientation ==
-                Configuration.ORIENTATION_LANDSCAPE ? Orientation.HORIZONTAL : Orientation.VERTICAL;
+        return Orientation.HORIZONTAL;
     }
 
     /**
@@ -202,11 +201,16 @@ public final class SplitTerminalLayout extends ViewGroup {
         Leaf second = new Leaf();
         branch.children.add(first);
         branch.children.add(second);
-        // Auto-size: the pane that keeps the focus takes most of the space,
-        // the new pane gets a reasonable strip. Looks good on portrait where
-        // side-by-side splits are cramped.
-        float focusedWeight = 0.6f;
-        float unfocusedWeight = 1.0f - focusedWeight;
+        // Auto-size: side by side gets an equal "perfect ratio" that looks great in portrait;
+        // stacked splits give the focused pane more of the limited vertical space.
+        float focusedWeight, unfocusedWeight;
+        if (orientation == Orientation.HORIZONTAL) {
+            focusedWeight = 0.5f;
+            unfocusedWeight = 0.5f;
+        } else {
+            focusedWeight = 0.6f;
+            unfocusedWeight = 1.0f - focusedWeight;
+        }
         if (focusNewPane) {
             branch.weights.add(unfocusedWeight); // first
             branch.weights.add(focusedWeight);   // second gets the focus
@@ -251,11 +255,16 @@ public final class SplitTerminalLayout extends ViewGroup {
         Leaf second = new Leaf();
         branch.children.add(first);
         branch.children.add(second);
-        // Auto-size: the pane that keeps the focus takes most of the space,
-        // the new pane gets a reasonable strip. Looks good on portrait where
-        // side-by-side splits are cramped.
-        float focusedWeight = 0.6f;
-        float unfocusedWeight = 1.0f - focusedWeight;
+        // Auto-size: side by side gets an equal "perfect ratio" that looks great in portrait;
+        // stacked splits give the focused pane more of the limited vertical space.
+        float focusedWeight, unfocusedWeight;
+        if (orientation == Orientation.HORIZONTAL) {
+            focusedWeight = 0.5f;
+            unfocusedWeight = 0.5f;
+        } else {
+            focusedWeight = 0.6f;
+            unfocusedWeight = 1.0f - focusedWeight;
+        }
         if (focusNewPane) {
             branch.weights.add(unfocusedWeight); // first
             branch.weights.add(focusedWeight);   // second gets the focus
