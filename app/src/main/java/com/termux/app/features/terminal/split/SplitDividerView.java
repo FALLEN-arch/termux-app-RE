@@ -35,7 +35,11 @@ final class SplitDividerView extends View {
         void onClick();
     }
 
-    private final Listener mListener;
+    private Listener mListener;
+
+    void setListener(@NonNull Listener listener) {
+        mListener = listener;
+    }
     private final Paint mBackgroundPaint = new Paint();
     private final Paint mHandlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mHandleRect = new RectF();

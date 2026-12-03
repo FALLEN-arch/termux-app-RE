@@ -579,6 +579,15 @@ public final class SplitTerminalLayout extends ViewGroup {
         return null;
     }
 
+    @Nullable
+    private DividerInfo dividerInfo(@NonNull Branch branch, int index) {
+        for (int i = 0; i < mDividers.size(); i++) {
+            DividerInfo d = mDividers.get(i);
+            if (d.branch == branch && d.index == index) return d;
+        }
+        return null;
+    }
+
     private void computeRects(int width, int height) {
         mLeaves.clear();
         if (mRoot == null) return;
@@ -637,7 +646,7 @@ public final class SplitTerminalLayout extends ViewGroup {
                 layoutBranch((Branch) child, child.mRect.left, child.mRect.top,
                     child.mRect.right, child.mRect.bottom);
             if (i < n - 1) {
-                DividerInfo div = dividerView(branch, i);
+                DividerInfo div = dividerInfo(branch, i);
                 int tck = Math.round(thick[i]);
                 if (div != null) {
                     if (horizontal)
@@ -652,7 +661,7 @@ public final class SplitTerminalLayout extends ViewGroup {
         }
     }
 
-    private void collectLeaves() {
+    void collectLeaves() {
         mLeaves.clear();
         if (mRoot != null) mRoot.collectLeaves(mLeaves);
     }

@@ -529,7 +529,7 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             tree.put("r", writeNode(mLayout.getRoot()));
             mPreferences.edit().putString(KEY_TREE, tree.toString()).apply();
         } catch (JSONException e) {
-            Logger.logDebug(LOG_TAG, "Failed to save split state", e);
+            Logger.logDebug(LOG_TAG, "Failed to save split state: " + e);
         }
     }
 
@@ -545,7 +545,7 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             if (!(root instanceof SplitTerminalLayout.Node)) return;
             applyTree(root, focusedIndex);
         } catch (JSONException e) {
-            Logger.logDebug(LOG_TAG, "Failed to restore split state", e);
+            Logger.logDebug(LOG_TAG, "Failed to restore split state: " + e);
         }
     }
 
@@ -620,7 +620,6 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
         SplitTerminalLayout.Leaf first = leaf;
         SplitTerminalLayout.Branch layoutBranch = first.mParent;
         if (layoutBranch == null) return;
-        layoutBranch.orientation = branch.orientation;
         layoutBranch.weights.clear();
         for (int i = 0; i < branch.weights.size(); i++)
             layoutBranch.weights.add(branch.weights.get(i));
