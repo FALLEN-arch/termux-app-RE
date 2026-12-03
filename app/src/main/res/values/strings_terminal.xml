@@ -50,6 +50,8 @@
     <string name="feature_terminal_split_focus_next">Type in next pane</string>
     <string name="feature_terminal_split_close_pane">Close this pane</string>
     <string name="feature_terminal_split_close_all">Close split screen</string>
+    <string name="feature_terminal_split_maximize_pane">Maximize this pane</string>
+    <string name="feature_terminal_split_restore_panes">Restore pane sizes</string>
     <string name="feature_terminal_split_new_session">New session</string>
     <string name="feature_terminal_split_divider">Split screen divider. Drag to resize the panes, tap for options.</string>
 

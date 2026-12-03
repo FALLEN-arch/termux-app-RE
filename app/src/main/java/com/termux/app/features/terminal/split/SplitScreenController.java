@@ -176,6 +176,8 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     @MainThread
     public void closeLeaf(@NonNull SplitTerminalLayout.Leaf leaf) {
         if (!mLayout.getLeaves().contains(leaf)) return;
+        if (mLayout.isMaximized())
+            mLayout.restorePaneSizes();
         View displaced = mLayout.closeLeaf(leaf);
         if (displaced instanceof TerminalView)
             detachSession((TerminalView) displaced);
@@ -186,6 +188,8 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     /** Close every pane, so the primary view takes the whole size again. */
     @MainThread
     public void unsplit() {
+        if (mLayout.isMaximized())
+            mLayout.restorePaneSizes();
         while (mLayout.isSplit()) {
             SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
             if (focused == null) break;
@@ -204,6 +208,25 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     @MainThread
     public void focusNextPane() {
         mLayout.focusNextPane();
+        if (mListener != null) mListener.onFocusedPaneChanged();
+    }
+
+    /** Whether a pane is currently maximized (others shrunk to strips). */
+    public boolean isMaximized() {
+        return mLayout.isMaximized();
+    }
+
+    /** Maximize the focused pane so it takes most of the space, others become thin strips. */
+    @MainThread
+    public void maximizePane() {
+        mLayout.maximizeFocusedPane();
+        if (mListener != null) mListener.onFocusedPaneChanged();
+    }
+
+    /** Restore pane sizes to what they were before maximize. */
+    @MainThread
+    public void restorePaneSizes() {
+        mLayout.restorePaneSizes();
         if (mListener != null) mListener.onFocusedPaneChanged();
     }
 
@@ -364,20 +387,27 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
     }
 
     private void showOptionsDialog() {
-        CharSequence[] options = {
-            mActivity.getString(R.string.feature_terminal_split_choose_session),
-            mActivity.getString(R.string.feature_terminal_split_focus_next),
-            mActivity.getString(R.string.feature_terminal_split_close_pane),
-            mActivity.getString(R.string.feature_terminal_split_close_all)};
+        List<CharSequence> options = new ArrayList<>();
+        options.add(mActivity.getString(R.string.feature_terminal_split_choose_session));
+        options.add(mActivity.getString(R.string.feature_terminal_split_focus_next));
+        final int maximizeIndex = options.size();
+        options.add(mLayout.isMaximized()
+            ? mActivity.getString(R.string.feature_terminal_split_restore_panes)
+            : mActivity.getString(R.string.feature_terminal_split_maximize_pane));
+        final int closePaneIndex = options.size();
+        options.add(mActivity.getString(R.string.feature_terminal_split_close_pane));
+        final int closeAllIndex = options.size();
+        options.add(mActivity.getString(R.string.feature_terminal_split_close_all));
+
         new MaterialAlertDialogBuilder(mActivity)
             .setTitle(R.string.feature_terminal_split_title)
-            .setItems(options, (dialog, which) -> {
-                switch (which) {
-                    case 0: showSessionPicker(); break;
-                    case 1: focusNextPane(); break;
-                    case 2: closeFocusedPane(); break;
-                    case 3: unsplit(); break;
-                }
+            .setItems(options.toArray(new CharSequence[0]), (dialog, which) -> {
+                if (which == 0) showSessionPicker();
+                else if (which == 1) focusNextPane();
+                else if (which == maximizeIndex) {
+                    if (mLayout.isMaximized()) restorePaneSizes(); else maximizePane();
+                } else if (which == closePaneIndex) closeFocusedPane();
+                else if (which == closeAllIndex) unsplit();
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();

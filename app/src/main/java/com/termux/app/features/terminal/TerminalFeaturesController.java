@@ -127,6 +127,20 @@ public final class TerminalFeaturesController {
             }
             return true;
         }
+
+        // Ctrl+Shift+M: maximize the focused pane so it takes most of the space,
+        // or restore pane sizes if already maximized.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_M && event.isCtrlPressed() && event.isShiftPressed() && !event.isAltPressed()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (mSplitScreenController.isSplit()) {
+                    if (mSplitScreenController.isMaximized())
+                        mSplitScreenController.restorePaneSizes();
+                    else
+                        mSplitScreenController.maximizePane();
+                }
+            }
+            return true;
+        }
         return false;
     }
 

@@ -88,10 +88,17 @@ public final class SplitTerminalLayout extends ViewGroup {
     /** The min size of a pane as a fraction of the size of its branch. */
     static final float MIN_PANE_FRACTION = 0.15f;
 
+    /** Fraction of the branch the maximized pane gets. */
+    static final float MAXIMIZED_WEIGHT = 0.8f;
+
     @Nullable private Node mRoot;
     @Nullable private Leaf mFocusedLeaf;
+    @Nullable private Leaf mMaximizedLeaf;
     @Nullable private View mPrimaryView;
     @Nullable private Listener mListener;
+
+    private final List<Branch> mSavedBranches = new ArrayList<>();
+    private final List<List<Float>> mSavedWeights = new ArrayList<>();
 
     private final Paint mScrimPaint = new Paint();
 
@@ -328,6 +335,70 @@ public final class SplitTerminalLayout extends ViewGroup {
         int index = mLeaves.indexOf(mFocusedLeaf);
         if (index < 0) return;
         focusLeaf(mLeaves.get((index + 1) % mLeaves.size()));
+    }
+
+    /** Whether a pane is currently maximized (others shrunk to strips). */
+    public boolean isMaximized() {
+        return mMaximizedLeaf != null;
+    }
+
+    /**
+     * Maximize the focused pane: it takes most of the space, all others become thin strips.
+     * Like Kitty's zoom layout.
+     */
+    public void maximizeFocusedPane() {
+        if (mRoot == null || !(mRoot instanceof Branch) || mFocusedLeaf == null || mMaximizedLeaf != null)
+            return;
+        mMaximizedLeaf = mFocusedLeaf;
+        saveWeights(mRoot);
+        applyMaximize((Branch) mRoot, mFocusedLeaf);
+        requestLayout();
+    }
+
+    /** Restore pane sizes to what they were before maximize. */
+    public void restorePaneSizes() {
+        if (mMaximizedLeaf == null) return;
+        restoreWeights(mRoot);
+        mMaximizedLeaf = null;
+        mSavedBranches.clear();
+        mSavedWeights.clear();
+        requestLayout();
+    }
+
+    private void saveWeights(Node node) {
+        if (node instanceof Branch) {
+            Branch branch = (Branch) node;
+            mSavedBranches.add(branch);
+            List<Float> copy = new ArrayList<>(branch.weights);
+            mSavedWeights.add(copy);
+            for (Node child : branch.children)
+                saveWeights(child);
+        }
+    }
+
+    private void restoreWeights(Node node) {
+        if (node instanceof Branch) {
+            Branch branch = (Branch) node;
+            int index = mSavedBranches.indexOf(branch);
+            if (index >= 0) {
+                branch.weights.clear();
+                branch.weights.addAll(mSavedWeights.get(index));
+            }
+            for (Node child : branch.children)
+                restoreWeights(child);
+        }
+    }
+
+    private void applyMaximize(Branch branch, Leaf target) {
+        int targetIndex = branch.children.indexOf(target);
+        if (targetIndex < 0) return;
+        int n = branch.children.size();
+        float small = (1.0f - MAXIMIZED_WEIGHT) / Math.max(1, n - 1);
+        for (int i = 0; i < n; i++)
+            branch.weights.set(i, i == targetIndex ? MAXIMIZED_WEIGHT : small);
+        Node child = branch.children.get(targetIndex);
+        if (child instanceof Branch)
+            applyMaximize((Branch) child, target);
     }
 
     /**
