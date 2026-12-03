@@ -127,12 +127,15 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
      */
     @MainThread
     public void split(@NonNull TerminalSession session, boolean focusNewPane) {
-        split(session, focusNewPane, SplitTerminalLayout.defaultOrientation(mActivity));
+        // The first split is always side by side; later splits alternate direction so panes
+        // form a grid instead of a single row: split 1 side by side, split 2 stacked within
+        // each half, split 3 side by side again within each quarter, etc.
+        split(session, focusNewPane, null);
     }
 
     @MainThread
-    public void split(@NonNull TerminalSession session, boolean focusNewPane,
-                      @NonNull SplitTerminalLayout.Orientation orientation) {
+    private void split(@NonNull TerminalSession session, boolean focusNewPane,
+                       @Nullable SplitTerminalLayout.Orientation orientation) {
         TerminalView primaryView = getPrimaryView();
         if (primaryView == null) return;
 
@@ -146,11 +149,15 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
 
         SplitTerminalLayout.Leaf empty;
         if (!mLayout.isSplit()) {
-            empty = mLayout.splitRoot(orientation, focusNewPane);
+            // First split: always side by side.
+            empty = mLayout.splitRoot(SplitTerminalLayout.Orientation.HORIZONTAL, focusNewPane);
         } else {
             SplitTerminalLayout.Leaf focused = mLayout.getFocusedLeaf();
             if (focused == null) return;
-            empty = mLayout.splitLeaf(focused, orientation, focusNewPane);
+            // Alternate: split in the opposite direction of the parent branch.
+            empty = mLayout.splitLeaf(focused,
+                orientation != null ? orientation : oppositeOf(focused.mParent.orientation),
+                focusNewPane);
         }
         if (empty == null) return;
 
@@ -775,5 +782,14 @@ public final class SplitScreenController implements SplitTerminalLayout.Listener
             .setMessage(R.string.msg_max_panes_reached)
             .setPositiveButton(android.R.string.ok, null)
             .show();
+    }
+
+    /** The opposite of {@code orientation}: HORIZONTAL <-> VERTICAL. */
+    @NonNull
+    private static SplitTerminalLayout.Orientation oppositeOf(
+        @NonNull SplitTerminalLayout.Orientation orientation) {
+        return orientation == SplitTerminalLayout.Orientation.HORIZONTAL
+            ? SplitTerminalLayout.Orientation.VERTICAL
+            : SplitTerminalLayout.Orientation.HORIZONTAL;
     }
 }
