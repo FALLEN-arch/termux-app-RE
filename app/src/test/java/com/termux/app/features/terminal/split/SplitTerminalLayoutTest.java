@@ -118,7 +118,9 @@ public class SplitTerminalLayoutTest {
 
         assertTrue(layout.isSplit());
         assertEquals(3, layout.getLeaves().size());
-        assertSame(focused, layout.getFocusedLeaf());
+        // splitLeaf replaced the original leaf with a branch; focus moved to the
+        // first new leaf, which still holds the primary view.
+        assertSame(primary, layout.getFocusedLeaf().view);
     }
 
     @Test
@@ -162,10 +164,12 @@ public class SplitTerminalLayoutTest {
         measureAndLayout(layout);
 
         assertEquals(3, layout.getLeaves().size());
+        // splitLeaf replaced focused1 with a branch; focus moved to the first new leaf.
+        SplitTerminalLayout.Leaf focusedAfterSplit = layout.getFocusedLeaf();
         layout.focusNextPane();
         layout.focusNextPane();
-        // Wrapping around comes back to the original focused leaf.
+        // Wrapping around comes back to the focused leaf after the split.
         layout.focusNextPane();
-        assertSame(focused1, layout.getFocusedLeaf());
+        assertSame(focusedAfterSplit, layout.getFocusedLeaf());
     }
 }
