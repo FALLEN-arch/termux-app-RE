@@ -187,7 +187,7 @@ public class TextSelectionCursorController implements CursorController {
                 menu.add(Menu.NONE, ACTION_SELECT_ALL, 3, R.string.text_selection_select_all).setShowAsAction(show);
                 TextSelectionActionProvider actionProvider = terminalView.getTextSelectionActionProvider();
                 if (actionProvider != null) actionProvider.onCreateTextSelectionActions(terminalView, menu);
-                menu.add(Menu.NONE, ACTION_MORE, Integer.MAX_VALUE, R.string.text_selection_more);
+                menu.add(Menu.NONE, ACTION_MORE, Short.MAX_VALUE, R.string.text_selection_more);
                 return true;
             }
 
